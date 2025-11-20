@@ -11,12 +11,9 @@ import {
   AlertCircle,
   CheckCircle,
   Filter,
-  Users,
   BarChart3,
   FolderOpen,
   Plus,
-  ArrowRight,
-  RefreshCw,
 } from "lucide-react";
 
 // Advanced EmptyState interface (type-based)

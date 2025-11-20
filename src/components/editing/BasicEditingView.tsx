@@ -180,7 +180,7 @@ export function BasicEditingView({
         type: "success",
       });
       setHasUnsavedChanges(false);
-    } catch (_error) {
+    } catch {
       addToast({
         title: "Save Failed",
         description: "Failed to save changes. Please try again.",

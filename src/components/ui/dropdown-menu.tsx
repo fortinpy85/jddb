@@ -201,7 +201,6 @@ import {
   Archive,
   GitCompare,
   ExternalLink,
-  FileText,
   Settings,
 } from "lucide-react";
 
