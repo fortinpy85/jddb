@@ -28,7 +28,6 @@ import {
   AlertCircle,
   Eye,
   Download,
-  FileText,
   Lightbulb,
   TrendingUp,
 } from "lucide-react";

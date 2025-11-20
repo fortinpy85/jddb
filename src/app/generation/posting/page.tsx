@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { JobDescription } from "@/types/api";
 
 export default function JobPostingGeneratorPage() {
-  const [selectedJob, setSelectedJob] = useState<JobDescription | null>(null);
+  const [selectedJob, _setSelectedJob] = useState<JobDescription | null>(null);
 
   return (
     <div className="min-h-screen bg-background">

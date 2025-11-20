@@ -11,13 +11,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ProcessingStats, IngestionStats } from "@/lib/types";
+import type { IngestionStats } from "@/lib/types";
 import {
   FileText,
   CheckCircle,
   Clock,
   AlertCircle,
-  TrendingUp,
   Activity,
   Database,
   Users,
