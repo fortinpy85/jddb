@@ -1,25 +1,9 @@
 import React, { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { DualPaneEditor } from "./DualPaneEditor";
-import {
-  Plus,
-  FileText,
-  Languages,
-  Users,
-  Clock,
-  Search,
-  Filter,
-} from "lucide-react";
+import { Plus, Users, Clock } from "lucide-react";
 
 interface EditingSession {
   id: string;
@@ -55,14 +39,14 @@ const mockSessions: EditingSession[] = [
   },
 ];
 
-const mockJobs = [
+const _mockJobs = [
   { id: 1, title: "Director of Policy Analysis", classification: "EX-01" },
   { id: 2, title: "Senior Business Analyst", classification: "AS-06" },
   { id: 3, title: "Program Manager", classification: "PM-05" },
 ];
 
 export const EditingWorkspace: React.FC = () => {
-  const [sessions, setSessions] = useState<EditingSession[]>(mockSessions);
+  const [sessions, _setSessions] = useState<EditingSession[]>(mockSessions);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);

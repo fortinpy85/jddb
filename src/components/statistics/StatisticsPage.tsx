@@ -22,8 +22,6 @@ import {
   BarChart3,
   TrendingUp,
   TrendingDown,
-  Calendar,
-  Users,
   FileText,
   Globe,
   CheckCircle,
@@ -41,7 +39,10 @@ interface StatisticsPageProps {
   className?: string;
 }
 
-export function StatisticsPage({ onBack, className }: StatisticsPageProps) {
+export function StatisticsPage({
+  onBack: _onBack,
+  className,
+}: StatisticsPageProps) {
   const [timeRange, setTimeRange] = useState<"7d" | "30d" | "90d" | "1y">(
     "30d",
   );

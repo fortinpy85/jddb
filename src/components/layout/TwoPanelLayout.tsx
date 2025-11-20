@@ -96,7 +96,7 @@ export function TwoPanelLayout({
     onRightPanelToggle?.(newState);
   };
 
-  const currentLeftPanelWidth = leftPanelCollapsed
+  const _currentLeftPanelWidth = leftPanelCollapsed
     ? leftPanelCollapsedWidth
     : leftPanelWidth;
 

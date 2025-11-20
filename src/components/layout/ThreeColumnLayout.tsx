@@ -9,12 +9,7 @@
 import React, { useState, ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import {
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
-} from "lucide-react";
+import { PanelLeftOpen, PanelRightClose } from "lucide-react";
 
 export interface ThreeColumnLayoutProps {
   children: ReactNode;

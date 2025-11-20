@@ -7,7 +7,7 @@
 
 "use client";
 
-import React, { useEffect, useCallback, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { logger } from "@/utils/logger";
@@ -39,7 +39,6 @@ import {
   ChevronRight,
   Filter,
   Info,
-  Download,
   FileText,
   FileJson,
   Loader2,
@@ -87,7 +86,9 @@ export function ChangeControls({
   const [showAcceptAllDialog, setShowAcceptAllDialog] = useState(false);
   const [showRejectAllDialog, setShowRejectAllDialog] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [exportFormat, setExportFormat] = useState<"txt" | "json" | null>(null);
+  const [_exportFormat, _setExportFormat] = useState<"txt" | "json" | null>(
+    null,
+  );
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -214,7 +215,7 @@ export function ChangeControls({
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
 
-      setExportFormat(null);
+      _setExportFormat(null);
     } catch (error) {
       logger.error("Export failed:", error);
       alert("Export failed. Please try again.");
