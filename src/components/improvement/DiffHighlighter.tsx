@@ -10,18 +10,12 @@
 import React from "react";
 import { Badge } from "@/components/ui/badge";
 import {
-  Tooltip,
   TooltipContent,
   TooltipTrigger,
   TooltipProvider,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type {
-  TextChange,
-  ChangeType,
-  ChangeCategory,
-  ChangeSeverity,
-} from "@/utils/diffAnalysis";
+import type { TextChange, ChangeCategory } from "@/utils/diffAnalysis";
 import {
   getChangeColorClass,
   getCategoryColorClass,

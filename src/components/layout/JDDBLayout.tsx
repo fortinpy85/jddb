@@ -115,7 +115,7 @@ export function JDDBLayout({
   contentClassName,
 }: JDDBLayoutProps) {
   // Get stats and loading from store directly instead of props
-  const { stats, loading } = useStore();
+  const { stats: _stats, loading } = useStore();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   return (

@@ -12,7 +12,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
@@ -30,10 +29,8 @@ import {
   Sparkles,
   FileText,
   Eye,
-  EyeOff,
   RefreshCw,
   Info,
-  Download,
   Check,
   X,
 } from "lucide-react";
@@ -61,10 +58,10 @@ function ImprovementView({
   className = "",
 }: ImprovementViewProps) {
   // State
-  const [originalText, setOriginalText] = useState(initialOriginalText);
+  const [originalText, _setOriginalText] = useState(initialOriginalText);
   const [improvedText, setImprovedText] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
-  const [showOriginal, setShowOriginal] = useState(true);
+  const [_showOriginal, _setShowOriginal] = useState(true);
   const [viewMode, setViewMode] = useState<"split" | "diff">("diff");
   const [rightPanelTab, setRightPanelTab] = useState<"changes" | "live">(
     "live",
@@ -73,8 +70,8 @@ function ImprovementView({
   // AI Suggestions hook
   const {
     suggestions,
-    isLoading: aiLoading,
-    fetchSuggestions,
+    isLoading: _aiLoading,
+    fetchSuggestions: _fetchSuggestions,
   } = useAISuggestions();
 
   // Live Improvement hook with debounced analysis
@@ -545,8 +542,12 @@ function SplitView({
           </div>
         </div>
         {originalLines.map((line, index) => {
-          const { lineChanges, hasAddition, hasDeletion, hasModification } =
-            getLineChanges(index);
+          const {
+            lineChanges,
+            hasAddition: _hasAddition,
+            hasDeletion,
+            hasModification,
+          } = getLineChanges(index);
           const hasChange = lineChanges.length > 0;
           const isAccepted = lineChanges.some((c) =>
             acceptedChangeIds.includes(c.id),
@@ -642,9 +643,13 @@ function SplitView({
           </div>
         </div>
         {improvedLines.map((line, index) => {
-          const { lineChanges, hasAddition, hasDeletion, hasModification } =
-            getLineChanges(index);
-          const hasChange = lineChanges.length > 0;
+          const {
+            lineChanges,
+            hasAddition,
+            hasDeletion: _hasDeletion,
+            hasModification,
+          } = getLineChanges(index);
+          const _hasChange = lineChanges.length > 0;
           const isAccepted = lineChanges.some((c) =>
             acceptedChangeIds.includes(c.id),
           );

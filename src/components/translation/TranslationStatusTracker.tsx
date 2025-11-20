@@ -15,7 +15,6 @@ import React, { useState, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
@@ -133,7 +132,7 @@ export const TranslationStatusTracker: React.FC<
   };
 
   // Get status color
-  const getStatusColor = (status: TranslationStatus): string => {
+  const _getStatusColor = (status: TranslationStatus): string => {
     switch (status) {
       case "draft":
         return "bg-yellow-500";

@@ -37,7 +37,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { EditJobModal } from "@/components/jobs/EditJobModal";
 
@@ -125,7 +124,7 @@ export function JobList({
     setIsEditModalOpen(true);
   };
 
-  const handleJobUpdated = (jobId: number) => {
+  const handleJobUpdated = (_jobId: number) => {
     fetchJobs(true); // Refetch jobs after update
     fetchStats(); // Refresh stats
 

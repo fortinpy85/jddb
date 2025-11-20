@@ -90,8 +90,8 @@ interface BilingualEditorProps {
 export const BilingualEditor: React.FC<BilingualEditorProps> = ({
   document: initialDocument,
   jobId,
-  sourceLanguage,
-  targetLanguage,
+  sourceLanguage: _sourceLanguage,
+  targetLanguage: _targetLanguage,
   onBack,
   onSave,
   onSegmentChange,
@@ -108,7 +108,7 @@ export const BilingualEditor: React.FC<BilingualEditorProps> = ({
   const [linkedScrolling, setLinkedScrolling] = useState(true);
   const [viewMode, setViewMode] = useState<"split" | "tabs">("split");
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [showBiasAnalysis, setShowBiasAnalysis] = useState(false);
+  const [_showBiasAnalysis, _setShowBiasAnalysis] = useState(false);
   const [analyzingSegment, setAnalyzingSegment] = useState<string | null>(null);
   const {
     biasAnalysis,
