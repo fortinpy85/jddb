@@ -14,21 +14,21 @@ sys.modules["jd_ingestion.processors.content_processor"] = Mock()
 sys.modules["jd_ingestion.services.embedding_service"] = Mock()
 sys.modules["jd_ingestion.tasks.celery_app"] = Mock(celery_app=Mock())
 
-import pytest
-from typing import AsyncGenerator
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-from sqlalchemy.orm import sessionmaker
-from httpx import AsyncClient
-import tempfile
-import os
-from pathlib import Path
+# Import order: Mocks must be set up before imports - ruff: noqa: E402
+import pytest  # noqa: E402
+from typing import AsyncGenerator  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+from httpx import AsyncClient  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
 
-from jd_ingestion.api.main import app
-from jd_ingestion.database.connection import get_async_session, get_db
-from jd_ingestion.database.models import Base
-from jd_ingestion.auth.api_key import get_api_key
+from jd_ingestion.api.main import app  # noqa: E402
+from jd_ingestion.database.connection import get_async_session, get_db  # noqa: E402
+from jd_ingestion.database.models import Base  # noqa: E402
+from jd_ingestion.auth.api_key import get_api_key  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -434,7 +434,7 @@ def cleanup_test_files():
 
 
 # Service Mocking Fixtures for Tests
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock  # noqa: E402
 
 # NOTE: Old-style service mock fixtures removed to avoid conflicts with
 # modern dependency override pattern. Individual test files should create
