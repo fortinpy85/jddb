@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Home,
   HelpCircle,
-  ExternalLink,
   Copy,
   Bug,
   Wifi,

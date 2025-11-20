@@ -212,7 +212,7 @@ interface SkeletonLoaderProps {
 function SkeletonLoader({
   type,
   count = 1,
-  showHeader = true,
+  showHeader: _showHeader = true,
   className = "",
 }: SkeletonLoaderProps) {
   const renderJobCardSkeleton = () => (

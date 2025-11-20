@@ -6,9 +6,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { ContentSection } from "@/components/layout/JDDBLayout";
 import {
   LoadingState,
@@ -16,11 +15,7 @@ import {
   StatusIndicator,
 } from "@/components/ui/states";
 import EmptyState from "@/components/ui/empty-state";
-import {
-  FadeTransition,
-  StaggerAnimation,
-  HoverTransition,
-} from "@/components/ui/transitions";
+import { FadeTransition, StaggerAnimation } from "@/components/ui/transitions";
 import {
   EnhancedCard,
   FeatureCard,
