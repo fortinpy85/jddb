@@ -145,7 +145,6 @@ class Settings(BaseSettings):
     # API Settings
     API_KEY: str = ""
     GEMINI_API_KEY: str = ""
-    GEMINI_API_KEY: str = ""
 
     # Network binding configuration
     api_host: str = "0.0.0.0"  # nosec B104 - Required for container deployment
