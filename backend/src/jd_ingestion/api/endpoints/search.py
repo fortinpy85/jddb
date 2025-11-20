@@ -2,7 +2,7 @@
 import time
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 # Third-party imports
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -11,6 +11,12 @@ from sqlalchemy import and_, desc, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Local imports
+from .comparison_utils import (
+    calculate_title_similarity,
+    generate_comparison_recommendations,
+    get_similarity_level,
+)
+from .search_utils import extract_snippet, get_matching_sections
 from ...database.connection import get_async_session
 from ...database.models import (
     ContentChunk,
@@ -19,12 +25,43 @@ from ...database.models import (
     JobSection,
     SearchAnalytics,
 )
-from ...services.embedding_service import embedding_service, optimized_embedding_service
-from ...services.search_analytics_service import search_analytics_service
-from ...services.search_recommendations_service import search_recommendations_service
-from ...utils.cache import cache_service
+from ...services.embedding_service import EmbeddingService
+from ...services.search_analytics_service import SearchAnalyticsService
+from ...services.search_recommendations_service import SearchRecommendationsService
+from ...utils.cache import CacheService
 from ...utils.error_handler import handle_errors, retry_on_failure
 from ...utils.logging import PerformanceTimer, get_logger, log_performance_metric
+
+if TYPE_CHECKING:
+    from ...services.search_service import SearchService
+
+
+async def get_embedding_service() -> EmbeddingService:
+    return EmbeddingService()
+
+
+async def get_optimized_embedding_service() -> EmbeddingService:
+    return EmbeddingService()
+
+
+async def get_search_analytics_service() -> SearchAnalyticsService:
+    return SearchAnalyticsService()
+
+
+async def get_search_recommendations_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> SearchRecommendationsService:
+    return SearchRecommendationsService(db)
+
+
+async def get_search_service() -> "SearchService":
+    from ...services.search_service import SearchService
+
+    return SearchService()
+
+
+async def get_cache_service() -> CacheService:
+    return CacheService()
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -76,7 +113,14 @@ class SearchResult(BaseModel):
     snippet: str
 
 
-@router.get("/")
+class SearchJobsGetResponse(BaseModel):
+    query: str
+    search_type: str
+    total_results: int
+    results: List[SearchResult]
+
+
+@router.get("/", response_model=SearchJobsGetResponse)
 @handle_errors(operation_name="search_jobs_get")
 @retry_on_failure(max_retries=2, base_delay=1.0)
 async def search_jobs_get(
@@ -89,6 +133,14 @@ async def search_jobs_get(
     limit: int = Query(20, description="Maximum number of results", ge=1, le=100),
     use_semantic_search: bool = Query(True, description="Use semantic search"),
     db: AsyncSession = Depends(get_async_session),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    optimized_embedding_service: EmbeddingService = Depends(
+        get_optimized_embedding_service
+    ),
+    search_analytics_service: SearchAnalyticsService = Depends(
+        get_search_analytics_service
+    ),
+    search_service: "SearchService" = Depends(get_search_service),
 ):
     """Search job descriptions using GET request with query parameters."""
     # Convert query parameters to SearchQuery model
@@ -108,16 +160,38 @@ async def search_jobs_get(
         max_fte=None,
     )
 
-    # Delegate to the main search function
-    return await search_jobs(search_query, db)
+    # Delegate to the main search function (dependencies will be resolved by FastAPI)
+    return await search_jobs(
+        search_query=search_query,
+        db=db,
+        embedding_service=embedding_service,
+        optimized_embedding_service=optimized_embedding_service,
+        search_analytics_service=search_analytics_service,
+        search_service=search_service,
+    )
 
 
-@router.post("/")
+class SearchJobsResponse(BaseModel):
+    query: str
+    search_type: str
+    total_results: int
+    results: List[SearchResult]
+
+
+@router.post("/", response_model=SearchJobsResponse)
 @handle_errors(operation_name="search_jobs")
 @retry_on_failure(max_retries=2, base_delay=1.0)
 async def search_jobs(
     search_query: SearchQuery,
     db: AsyncSession = Depends(get_async_session),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    optimized_embedding_service: EmbeddingService = Depends(
+        get_optimized_embedding_service
+    ),
+    search_analytics_service: SearchAnalyticsService = Depends(
+        get_search_analytics_service
+    ),
+    search_service: "SearchService" = Depends(get_search_service),
 ):
     """Search job descriptions using semantic or full-text search."""
     start_time = time.time()
@@ -168,7 +242,7 @@ async def search_jobs(
                 job = job_result.scalar_one()
 
                 # Find matching sections
-                matching_sections = await _get_matching_sections(
+                matching_sections = await get_matching_sections(
                     job_id=result["job_id"], search_query=search_query, db=db
                 )
 
@@ -181,7 +255,7 @@ async def search_jobs(
                         "language": result["language"],
                         "relevance_score": result["relevance_score"],
                         "matching_sections": matching_sections,
-                        "snippet": _extract_snippet(
+                        "snippet": extract_snippet(
                             str(job.raw_content) if job.raw_content else "",
                             search_query.query,
                         ),
@@ -214,7 +288,7 @@ async def search_jobs(
 
     # Fall back to full-text search
     logger.info("Using full-text search", query=search_query.query)
-    fulltext_result = await _fulltext_search(search_query, db)
+    fulltext_result = await search_service.fulltext_search(db, search_query)
 
     # Record analytics for fulltext search
     execution_time_ms = int((time.time() - start_time) * 1000)
@@ -235,11 +309,21 @@ async def search_jobs(
     return fulltext_result
 
 
-@router.post("/semantic")
+class SemanticSearchResponse(BaseModel):
+    query: str
+    search_type: str
+    total_results: int
+    results: List[Dict[str, Any]]
+    message: Optional[str] = None
+
+
+@router.post("/semantic", response_model=SemanticSearchResponse)
 @handle_errors(operation_name="semantic_search")
 @retry_on_failure(max_retries=2, base_delay=1.0)
 async def semantic_search(
-    search_query: SearchQuery, db: AsyncSession = Depends(get_async_session)
+    search_query: SearchQuery,
+    db: AsyncSession = Depends(get_async_session),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
 ):
     """Perform pure semantic search using vector embeddings."""
     semantic_results = await embedding_service.semantic_search(
@@ -266,7 +350,7 @@ async def semantic_search(
         job_result = await db.execute(job_query)
         job = job_result.scalar_one()
 
-        matching_sections = await _get_matching_sections(
+        matching_sections = await get_matching_sections(
             job_id=result["job_id"], search_query=search_query, db=db
         )
 
@@ -279,7 +363,7 @@ async def semantic_search(
                 "language": result["language"],
                 "relevance_score": result["relevance_score"],
                 "matching_sections": matching_sections,
-                "snippet": _extract_snippet(
+                "snippet": extract_snippet(
                     str(job.raw_content) if job.raw_content else "", search_query.query
                 ),
                 "matching_chunks": result.get("matching_chunks", 0),
@@ -294,12 +378,24 @@ async def semantic_search(
     }
 
 
-@router.post("/advanced")
+class AdvancedSearchResponse(BaseModel):
+    results: List[Dict[str, Any]]
+    total_found: int
+    query: str
+    filters_applied: Dict[str, Any]
+    search_method: str
+
+
+@router.post("/advanced", response_model=AdvancedSearchResponse)
 @handle_errors(operation_name="advanced_search_with_filters")
 @retry_on_failure(max_retries=2, base_delay=1.0)
 async def advanced_search_with_filters(
     search_query: SearchQuery,
     db: AsyncSession = Depends(get_async_session),
+    cache_service: CacheService = Depends(get_cache_service),
+    search_analytics_service: SearchAnalyticsService = Depends(
+        get_search_analytics_service
+    ),
 ):
     """Advanced search with date range, salary bands, and metadata filters."""
     try:
@@ -551,7 +647,17 @@ async def advanced_search_with_filters(
         raise HTTPException(status_code=500, detail="Advanced search operation failed")
 
 
-@router.get("/filters/stats")
+class FilterStatisticsResponse(BaseModel):
+    salary_statistics: Dict[str, Any]
+    date_statistics: Dict[str, Any]
+    fte_statistics: Dict[str, Any]
+    department_distribution: List[Dict[str, Any]]
+    location_distribution: List[Dict[str, Any]]
+    classification_distribution: List[Dict[str, Any]]
+    language_distribution: List[Dict[str, Any]]
+
+
+@router.get("/filters/stats", response_model=FilterStatisticsResponse)
 @handle_errors(operation_name="get_filter_statistics")
 async def get_filter_statistics(db: AsyncSession = Depends(get_async_session)):
     """Get statistics for filter options to help users understand data ranges."""
@@ -707,7 +813,25 @@ async def get_filter_statistics(db: AsyncSession = Depends(get_async_session)):
         raise HTTPException(status_code=500, detail="Failed to get filter statistics")
 
 
-@router.get("/similar/{job_id}")
+class SimilarJobItem(BaseModel):
+    id: int
+    job_number: Optional[str]
+    title: Optional[str]
+    classification: Optional[str]
+    language: Optional[str]
+    similarity_score: float
+    matching_chunks: int
+
+
+class SimilarJobsResponse(BaseModel):
+    source_job: Dict[str, Any]
+    similar_jobs: List[SimilarJobItem]
+    total_found: int
+    search_method: str
+    filters_applied: Dict[str, Any]
+
+
+@router.get("/similar/{job_id}", response_model=SimilarJobsResponse)
 @handle_errors(operation_name="find_similar_jobs_optimized")
 @retry_on_failure(max_retries=2, base_delay=1.0)
 async def find_similar_jobs_optimized(
@@ -720,6 +844,10 @@ async def find_similar_jobs_optimized(
         None, description="Filter by language (EN/FR)"
     ),
     db: AsyncSession = Depends(get_async_session),
+    optimized_embedding_service: EmbeddingService = Depends(
+        get_optimized_embedding_service
+    ),
+    cache_service: CacheService = Depends(get_cache_service),
 ):
     """Find jobs similar to a given job description using optimized vector similarity."""
     try:
@@ -770,15 +898,14 @@ async def find_similar_jobs_optimized(
                                 # Convert to list if needed
                                 source_embeddings.append(list(chunk.embedding))  # type: ignore[arg-type]
 
-                    batch_results = (
-                        await optimized_embedding_service.batch_similarity_search(
-                            query_embeddings=source_embeddings,
-                            db=db,
-                            limit_per_query=limit,
-                            similarity_threshold=0.75,
+                        batch_results = (
+                            await optimized_embedding_service.batch_similarity_search(
+                                query_embeddings=source_embeddings,
+                                db=db,
+                                limit_per_query=limit,
+                                similarity_threshold=0.75,
+                            )
                         )
-                    )
-
                     # Aggregate results efficiently
                     job_similarities: Dict[int, Dict[str, Any]] = {}
                     for results_batch in batch_results:
@@ -935,10 +1062,20 @@ async def find_similar_jobs_optimized(
         raise HTTPException(status_code=500, detail="Failed to find similar jobs")
 
 
-@router.get("/compare/{job1_id}/{job2_id}")
+class JobComparisonResponse(BaseModel):
+    comparison_id: str
+    jobs: Dict[str, Any]
+    similarity_analysis: Dict[str, Any]
+    recommendations: List[str]
+
+
+@router.get("/compare/{job1_id}/{job2_id}", response_model=JobComparisonResponse)
 @handle_errors(operation_name="compare_jobs")
 async def compare_jobs(
-    job1_id: int, job2_id: int, db: AsyncSession = Depends(get_async_session)
+    job1_id: int,
+    job2_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
 ):
     """Compare two job descriptions with detailed similarity analysis."""
     try:
@@ -1086,7 +1223,7 @@ async def compare_jobs(
                 "job2": job2.language,
                 "match": job1.language == job2.language,
             },
-            "title_similarity": _calculate_title_similarity(
+            "title_similarity": calculate_title_similarity(
                 str(job1.title) if job1.title else "",
                 str(job2.title) if job2.title else "",
             ),
@@ -1112,11 +1249,11 @@ async def compare_jobs(
             },
             "similarity_analysis": {
                 "overall_similarity": round(overall_similarity, 3),
-                "similarity_level": _get_similarity_level(overall_similarity),
+                "similarity_level": get_similarity_level(overall_similarity),
                 "metadata_comparison": metadata_comparison,
                 "section_comparison": section_comparison,
             },
-            "recommendations": _generate_comparison_recommendations(
+            "recommendations": generate_comparison_recommendations(
                 overall_similarity, metadata_comparison, section_comparison
             ),
         }
@@ -1128,74 +1265,6 @@ async def compare_jobs(
             "Job comparison failed", job1_id=job1_id, job2_id=job2_id, error=str(e)
         )
         raise HTTPException(status_code=500, detail="Failed to compare jobs")
-
-
-def _calculate_title_similarity(title1: str, title2: str) -> float:
-    """Calculate similarity between two job titles."""
-    if not title1 or not title2:
-        return 0.0
-
-    words1 = set(title1.lower().split())
-    words2 = set(title2.lower().split())
-
-    common = words1 & words2
-    total = words1 | words2
-
-    return len(common) / len(total) if total else 0.0
-
-
-def _get_similarity_level(similarity: float) -> str:
-    """Get human-readable similarity level."""
-    if similarity >= 0.85:
-        return "Very High"
-    elif similarity >= 0.7:
-        return "High"
-    elif similarity >= 0.5:
-        return "Moderate"
-    elif similarity >= 0.3:
-        return "Low"
-    else:
-        return "Very Low"
-
-
-def _generate_comparison_recommendations(
-    overall_similarity: float, metadata_comparison: Dict, section_comparison: List
-) -> List[str]:
-    """Generate recommendations based on comparison results."""
-    recommendations = []
-
-    if overall_similarity >= 0.8:
-        recommendations.append(
-            "These jobs are very similar and likely have significant overlap in responsibilities."
-        )
-    elif overall_similarity >= 0.6:
-        recommendations.append(
-            "These jobs have good similarity and may share common skill requirements."
-        )
-    elif overall_similarity < 0.3:
-        recommendations.append(
-            "These jobs are quite different and likely require distinct skill sets."
-        )
-
-    if not metadata_comparison["classification"]["match"]:
-        recommendations.append(
-            f"Different classifications ({metadata_comparison['classification']['job1']} vs {metadata_comparison['classification']['job2']}) may indicate different organizational levels."
-        )
-
-    missing_sections_job1 = [s for s in section_comparison if s["job2_only"]]
-    missing_sections_job2 = [s for s in section_comparison if s["job1_only"]]
-
-    if missing_sections_job1:
-        recommendations.append(
-            f"Job 1 is missing sections present in Job 2: {', '.join([s['section_type'] for s in missing_sections_job1])}"
-        )
-
-    if missing_sections_job2:
-        recommendations.append(
-            f"Job 2 is missing sections present in Job 1: {', '.join([s['section_type'] for s in missing_sections_job2])}"
-        )
-
-    return recommendations
 
 
 @router.get("/facets")
@@ -1264,158 +1333,22 @@ async def get_search_facets(db: AsyncSession = Depends(get_async_session)):
         raise HTTPException(status_code=500, detail="Failed to retrieve search facets")
 
 
-async def _fulltext_search(
-    search_query: SearchQuery, db: AsyncSession
-) -> Dict[str, Any]:
-    """Perform traditional full-text search."""
-    # Build base query with text search
-    base_query = select(
-        JobDescription.id,
-        JobDescription.job_number,
-        JobDescription.title,
-        JobDescription.classification,
-        JobDescription.language,
-        func.ts_rank(
-            func.to_tsvector("english", JobDescription.raw_content),
-            func.plainto_tsquery("english", search_query.query),
-        ).label("rank"),
-    ).where(
-        func.to_tsvector("english", JobDescription.raw_content).op("@@")(
-            func.plainto_tsquery("english", search_query.query)
-        )
-    )
-
-    # Apply filters
-    if search_query.classification:
-        base_query = base_query.where(
-            JobDescription.classification == search_query.classification
-        )
-    if search_query.language:
-        base_query = base_query.where(JobDescription.language == search_query.language)
-
-    # Order by relevance and limit results
-    base_query = base_query.order_by(text("rank DESC")).limit(search_query.limit)
-
-    # Execute search
-    result = await db.execute(base_query)
-    search_results = result.fetchall()
-
-    # Get detailed information for each result
-    detailed_results = []
-    for row in search_results:
-        # Get job details
-        job_query = select(JobDescription).where(JobDescription.id == row.id)
-        job_result = await db.execute(job_query)
-        job = job_result.scalar_one()
-
-        # Find matching sections
-        matching_sections = await _get_matching_sections(
-            job_id=row.id, search_query=search_query, db=db
-        )
-
-        # Create search result
-        detailed_results.append(
-            {
-                "job_id": row.id,
-                "job_number": row.job_number,
-                "title": row.title,
-                "classification": row.classification,
-                "language": row.language,
-                "relevance_score": float(row.rank),
-                "matching_sections": matching_sections,
-                "snippet": _extract_snippet(
-                    str(job.raw_content) if job.raw_content else "", search_query.query
-                ),
-            }
-        )
-
-    return {
-        "query": search_query.query,
-        "search_type": "fulltext",
-        "total_results": len(detailed_results),
-        "results": detailed_results,
-    }
-
-
-async def _get_matching_sections(
-    job_id: int, search_query: SearchQuery, db: AsyncSession
-) -> List[Dict[str, Any]]:
-    """Get sections that match the search query."""
-    matching_sections = []
-
-    if search_query.section_types:
-        sections_query = select(JobSection).where(
-            JobSection.job_id == job_id,
-            JobSection.section_type.in_(search_query.section_types),
-        )
-    else:
-        sections_query = select(JobSection).where(JobSection.job_id == job_id)
-
-    sections_result = await db.execute(sections_query)
-    sections = sections_result.scalars().all()
-
-    for section in sections:
-        # Simple keyword matching for sections
-        section_content_str = (
-            str(section.section_content) if section.section_content else ""
-        )
-        if any(
-            word.lower() in section_content_str.lower()
-            for word in search_query.query.split()
-        ):
-            matching_sections.append(
-                {
-                    "section_type": section.section_type,
-                    "section_id": section.id,
-                    "snippet": _extract_snippet(
-                        section_content_str, search_query.query
-                    ),
-                }
-            )
-
-    return matching_sections
-
-
-def _extract_snippet(content: str, query: str, max_length: int = 200) -> str:
-    """Extract a relevant snippet from content based on search query."""
-    if not content or not query:
-        return content[:max_length] + "..." if len(content) > max_length else content
-
-    # Find the first occurrence of any query term
-    query_terms = query.lower().split()
-    content_lower = content.lower()
-
-    best_position = len(content)
-    for term in query_terms:
-        position = content_lower.find(term)
-        if position != -1 and position < best_position:
-            best_position = position
-
-    if best_position == len(content):
-        # No terms found, return beginning
-        return content[:max_length] + "..." if len(content) > max_length else content
-
-    # Extract snippet around the found term
-    start = max(0, best_position - max_length // 3)
-    end = min(len(content), start + max_length)
-
-    snippet = content[start:end]
-
-    # Add ellipsis if truncated
-    if start > 0:
-        snippet = "..." + snippet
-    if end < len(content):
-        snippet = snippet + "..."
-
-    return snippet
-
-
 # ================================
 # SEARCH RECOMMENDATIONS ENDPOINTS
 # ================================
 
 
-@router.get("/suggestions")
+class QuerySuggestionItem(BaseModel):
+    query: str
+    type: str
+    score: float
+
+
+class QuerySuggestionsResponse(BaseModel):
+    suggestions: List[QuerySuggestionItem]
+
+
+@router.get("/suggestions", response_model=QuerySuggestionsResponse)
 @handle_errors(operation_name="get_query_suggestions")
 async def get_query_suggestions(
     q: str = Query(..., min_length=3, description="Partial query text for suggestions"),
@@ -1427,7 +1360,10 @@ async def get_query_suggestions(
     ),
     limit: int = Query(5, ge=1, le=10, description="Maximum number of suggestions"),
     db: AsyncSession = Depends(get_async_session),
-) -> List[Dict[str, Any]]:
+    search_recommendations_service: SearchRecommendationsService = Depends(
+        get_search_recommendations_service
+    ),
+):
     """
     Get ML-powered query suggestions based on partial input.
 
@@ -1441,7 +1377,6 @@ async def get_query_suggestions(
         # Fixed: Added operation_name parameter
         with PerformanceTimer("query_suggestions"):
             suggestions = await search_recommendations_service.get_query_suggestions(
-                db=db,
                 partial_query=q,
                 user_id=user_id,
                 session_id=session_id,
@@ -1463,7 +1398,14 @@ async def get_query_suggestions(
         )
 
 
-@router.get("/recommendations")
+class SearchRecommendationsResponse(BaseModel):
+    related_searches: List[str]
+    trending_queries: List[Dict[str, Any]]
+    personalized_suggestions: List[Dict[str, Any]]
+    metadata: Dict[str, Any]
+
+
+@router.get("/recommendations", response_model=SearchRecommendationsResponse)
 @handle_errors(operation_name="get_search_recommendations")
 async def get_search_recommendations(
     query: Optional[str] = Query(None, description="Current search query for context"),
@@ -1475,6 +1417,9 @@ async def get_search_recommendations(
         8, ge=1, le=20, description="Maximum recommendations per category"
     ),
     db: AsyncSession = Depends(get_async_session),
+    search_recommendations_service: SearchRecommendationsService = Depends(
+        get_search_recommendations_service
+    ),
 ) -> Dict[str, Any]:
     """
     Get comprehensive search recommendations including related searches,
@@ -1486,7 +1431,7 @@ async def get_search_recommendations(
 
             recommendations = (
                 await search_recommendations_service.get_search_recommendations(
-                    db=db, search_context=search_context, user_id=user_id, limit=limit
+                    search_context=search_context, user_id=user_id, limit=limit
                 )
             )
 
@@ -1516,7 +1461,19 @@ async def get_search_recommendations(
         )
 
 
-@router.get("/trending")
+class TrendingSearchItem(BaseModel):
+    query: str
+    search_count: int
+    avg_results: float
+    unique_sessions: int
+    trend_score: float
+
+
+class TrendingSearchesResponse(BaseModel):
+    trending_searches: List[TrendingSearchItem]
+
+
+@router.get("/trending", response_model=TrendingSearchesResponse)
 @handle_errors(operation_name="get_trending_searches")
 async def get_trending_searches(
     period: str = Query(
@@ -1526,6 +1483,9 @@ async def get_trending_searches(
         10, ge=1, le=20, description="Maximum number of trending queries"
     ),
     db: AsyncSession = Depends(get_async_session),
+    search_analytics_service: SearchAnalyticsService = Depends(
+        get_search_analytics_service
+    ),
 ) -> List[Dict[str, Any]]:
     """
     Get trending search queries for a specified time period.
@@ -1596,7 +1556,20 @@ async def get_trending_searches(
         )
 
 
-@router.get("/popular-filters")
+class PopularFilterItem(BaseModel):
+    value: str
+    count: int
+    label: str
+
+
+class PopularFiltersResponse(BaseModel):
+    classifications: List[PopularFilterItem]
+    departments: List[PopularFilterItem]
+    languages: List[PopularFilterItem]
+    date_ranges: List[Dict[str, str]]
+
+
+@router.get("/popular-filters", response_model=PopularFiltersResponse)
 @handle_errors(operation_name="get_popular_filters")
 async def get_popular_filters(
     query: Optional[str] = Query(
@@ -1606,6 +1579,9 @@ async def get_popular_filters(
         10, ge=1, le=20, description="Maximum number of filter suggestions"
     ),
     db: AsyncSession = Depends(get_async_session),
+    search_analytics_service: SearchAnalyticsService = Depends(
+        get_search_analytics_service
+    ),
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
     Get popular filter suggestions based on query context and general usage patterns.

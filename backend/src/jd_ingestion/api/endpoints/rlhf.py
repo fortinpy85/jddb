@@ -7,13 +7,20 @@ Provides endpoints for capturing and analyzing user feedback on AI suggestions.
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ...database.connection import get_db
 from ...services.rlhf_service import RLHFService
+from ...database.connection import get_async_session
 from ...utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+async def get_rlhf_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> RLHFService:
+    return RLHFService(db)
+
 
 router = APIRouter(prefix="/rlhf", tags=["rlhf"])
 
@@ -71,6 +78,23 @@ class RLHFFeedbackResponse(BaseModel):
     class Config:
         from_attributes = True
 
+    @classmethod
+    def from_orm(cls, obj: Any) -> "RLHFFeedbackResponse":
+        return cls(
+            id=obj.id,
+            user_id=obj.user_id,
+            job_id=obj.job_id,
+            event_type=obj.event_type,
+            original_text=obj.original_text,
+            suggested_text=obj.suggested_text,
+            final_text=obj.final_text,
+            suggestion_type=obj.suggestion_type,
+            user_action=obj.user_action,
+            confidence=obj.confidence,
+            metadata=obj.metadata,
+            created_at=obj.created_at.isoformat(),
+        )
+
 
 class AcceptanceRateResponse(BaseModel):
     """Response model for acceptance rate statistics"""
@@ -99,9 +123,9 @@ class TypeStatisticsResponse(BaseModel):
 
 
 @router.post("/feedback", response_model=RLHFFeedbackResponse, status_code=201)
-def create_feedback(
+async def create_feedback(
     feedback: RLHFFeedbackCreate,
-    db: Session = Depends(get_db),
+    rlhf_service: RLHFService = Depends(get_rlhf_service),
 ):
     """
     Create a single RLHF feedback entry.
@@ -109,8 +133,7 @@ def create_feedback(
     Captures user feedback on an AI suggestion for model improvement.
     """
     try:
-        result = RLHFService.create_feedback(
-            db=db,
+        result = await rlhf_service.create_feedback(
             user_id=feedback.user_id or 1,  # Default user ID for demo
             job_id=feedback.job_id,
             event_type=feedback.event_type,
@@ -123,26 +146,7 @@ def create_feedback(
             metadata=feedback.metadata,
         )
 
-        return RLHFFeedbackResponse(
-            id=int(result.id),
-            user_id=int(result.user_id) if result.user_id is not None else None,
-            job_id=int(result.job_id) if result.job_id is not None else None,
-            event_type=str(result.event_type),
-            original_text=str(result.original_text),
-            suggested_text=str(result.suggested_text)
-            if result.suggested_text is not None
-            else None,
-            final_text=str(result.final_text)
-            if result.final_text is not None
-            else None,
-            suggestion_type=str(result.suggestion_type)
-            if result.suggestion_type is not None
-            else None,
-            user_action=str(result.user_action),
-            confidence=float(result.confidence) if result.confidence else None,
-            metadata=dict(result.metadata) if result.metadata else None,  # type: ignore[call-overload]
-            created_at=result.created_at.isoformat(),
-        )
+        return RLHFFeedbackResponse.from_orm(result)
 
     except Exception as e:
         logger.error(f"Failed to create feedback: {str(e)}", exc_info=True)
@@ -154,9 +158,9 @@ def create_feedback(
 @router.post(
     "/feedback/bulk", response_model=List[RLHFFeedbackResponse], status_code=201
 )
-def create_bulk_feedback(
+async def create_bulk_feedback(
     bulk_feedback: RLHFFeedbackBulkCreate,
-    db: Session = Depends(get_db),
+    rlhf_service: RLHFService = Depends(get_rlhf_service),
 ):
     """
     Create multiple RLHF feedback entries in bulk.
@@ -164,47 +168,25 @@ def create_bulk_feedback(
     Useful for batch uploading feedback data from localStorage.
     """
     try:
-        feedback_dicts = [
-            {
-                "user_id": item.user_id or 1,
-                "job_id": item.job_id,
-                "event_type": item.event_type,
-                "original_text": item.original_text,
-                "suggested_text": item.suggested_text,
-                "final_text": item.final_text,
-                "suggestion_type": item.suggestion_type,
-                "user_action": item.user_action,
-                "confidence": item.confidence,
-                "metadata": item.metadata,
-            }
-            for item in bulk_feedback.feedback_items
-        ]
+        results = await rlhf_service.create_bulk_feedback(
+            [
+                {
+                    "user_id": item.user_id or 1,
+                    "job_id": item.job_id,
+                    "event_type": item.event_type,
+                    "original_text": item.original_text,
+                    "suggested_text": item.suggested_text,
+                    "final_text": item.final_text,
+                    "suggestion_type": item.suggestion_type,
+                    "user_action": item.user_action,
+                    "confidence": item.confidence,
+                    "metadata": item.metadata,
+                }
+                for item in bulk_feedback.feedback_items
+            ]
+        )
 
-        results = RLHFService.create_bulk_feedback(db=db, feedback_items=feedback_dicts)
-
-        return [
-            RLHFFeedbackResponse(
-                id=int(result.id),
-                user_id=int(result.user_id) if result.user_id is not None else None,
-                job_id=int(result.job_id) if result.job_id is not None else None,
-                event_type=str(result.event_type),
-                original_text=str(result.original_text),
-                suggested_text=str(result.suggested_text)
-                if result.suggested_text is not None
-                else None,
-                final_text=str(result.final_text)
-                if result.final_text is not None
-                else None,
-                suggestion_type=str(result.suggestion_type)
-                if result.suggestion_type is not None
-                else None,
-                user_action=str(result.user_action),
-                confidence=float(result.confidence) if result.confidence else None,
-                metadata=dict(result.metadata) if result.metadata else None,  # type: ignore[call-overload]
-                created_at=result.created_at.isoformat(),
-            )
-            for result in results
-        ]
+        return [RLHFFeedbackResponse.from_orm(result) for result in results]
 
     except Exception as e:
         logger.error(f"Failed to create bulk feedback: {str(e)}", exc_info=True)
@@ -215,44 +197,21 @@ def create_bulk_feedback(
 
 
 @router.get("/feedback/user/{user_id}", response_model=List[RLHFFeedbackResponse])
-def get_user_feedback(
+async def get_user_feedback(
     user_id: int,
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db),
+    rlhf_service: RLHFService = Depends(get_rlhf_service),
 ):
     """Get all feedback from a specific user"""
     try:
-        results = RLHFService.get_feedback_by_user(
-            db=db,
+        results = await rlhf_service.get_feedback_by_user(
             user_id=user_id,
             limit=limit,
             offset=offset,
         )
 
-        return [
-            RLHFFeedbackResponse(
-                id=int(result.id),
-                user_id=int(result.user_id) if result.user_id is not None else None,
-                job_id=int(result.job_id) if result.job_id is not None else None,
-                event_type=str(result.event_type),
-                original_text=str(result.original_text),
-                suggested_text=str(result.suggested_text)
-                if result.suggested_text is not None
-                else None,
-                final_text=str(result.final_text)
-                if result.final_text is not None
-                else None,
-                suggestion_type=str(result.suggestion_type)
-                if result.suggestion_type is not None
-                else None,
-                user_action=str(result.user_action),
-                confidence=float(result.confidence) if result.confidence else None,
-                metadata=dict(result.metadata) if result.metadata else None,  # type: ignore[call-overload]
-                created_at=result.created_at.isoformat(),
-            )
-            for result in results
-        ]
+        return [RLHFFeedbackResponse.from_orm(result) for result in results]
 
     except Exception as e:
         logger.error(
@@ -266,17 +225,16 @@ def get_user_feedback(
 
 
 @router.get("/statistics/acceptance-rate", response_model=AcceptanceRateResponse)
-def get_acceptance_rate(
+async def get_acceptance_rate(
     suggestion_type: Optional[str] = Query(
         None, description="Filter by suggestion type"
     ),
     days: int = Query(30, ge=1, le=365, description="Number of days to analyze"),
-    db: Session = Depends(get_db),
+    rlhf_service: RLHFService = Depends(get_rlhf_service),
 ):
     """Get acceptance rate statistics for AI suggestions"""
     try:
-        stats = RLHFService.get_acceptance_rate(
-            db=db,
+        stats = await rlhf_service.get_acceptance_rate(
             suggestion_type=suggestion_type,
             days=days,
         )
@@ -292,13 +250,13 @@ def get_acceptance_rate(
 
 
 @router.get("/statistics/by-type", response_model=List[TypeStatisticsResponse])
-def get_type_statistics(
+async def get_type_statistics(
     days: int = Query(30, ge=1, le=365, description="Number of days to analyze"),
-    db: Session = Depends(get_db),
+    rlhf_service: RLHFService = Depends(get_rlhf_service),
 ):
     """Get acceptance statistics grouped by suggestion type"""
     try:
-        stats = RLHFService.get_type_statistics(db=db, days=days)
+        stats = await rlhf_service.get_type_statistics(days=days)
 
         return [TypeStatisticsResponse(**item) for item in stats]
 
@@ -311,12 +269,12 @@ def get_type_statistics(
 
 
 @router.get("/export/training-data")
-def export_training_data(
+async def export_training_data(
     min_confidence: float = Query(
         0.7, ge=0, le=1, description="Minimum confidence threshold"
     ),
     limit: int = Query(1000, ge=1, le=10000, description="Maximum records to export"),
-    db: Session = Depends(get_db),
+    rlhf_service: RLHFService = Depends(get_rlhf_service),
 ):
     """
     Export RLHF data for model training.
@@ -324,8 +282,7 @@ def export_training_data(
     Returns high-quality feedback data suitable for fine-tuning AI models.
     """
     try:
-        training_data = RLHFService.export_training_data(
-            db=db,
+        training_data = await rlhf_service.export_training_data(
             min_confidence=min_confidence,
             limit=limit,
         )

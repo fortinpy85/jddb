@@ -7,13 +7,31 @@ from typing import Dict, Any, Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, or_, desc
 from pydantic import BaseModel
 
 from ...database.connection import get_async_session
-from ...database.models import UserPreference, SavedSearch
-from ...services.analytics_service import analytics_service
+from ...services.analytics_service import AnalyticsService
+from ...services.saved_search_service import SavedSearchService
+from ...services.preference_service import PreferenceService
 from ...utils.logging import get_logger
+
+
+async def get_analytics_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> AnalyticsService:
+    return AnalyticsService()
+
+
+async def get_saved_search_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> SavedSearchService:
+    return SavedSearchService(db)
+
+
+async def get_preference_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> PreferenceService:
+    return PreferenceService(db)
 
 
 logger = get_logger(__name__)
@@ -109,7 +127,7 @@ def get_user_session(request: Request) -> Dict[str, Optional[str]]:
 async def create_saved_search(
     search_request: SavedSearchRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_session),
+    saved_search_service: SavedSearchService = Depends(get_saved_search_service),
 ) -> CreateSavedSearchResponse:
     """
     Create a new saved search.
@@ -132,7 +150,7 @@ async def create_saved_search(
                 detail="Either x-user-id or x-session-id header is required",
             )
 
-        saved_search = SavedSearch(
+        saved_search = await saved_search_service.create_saved_search(
             name=search_request.name,
             description=search_request.description,
             user_id=user_info["user_id"],
@@ -145,10 +163,6 @@ async def create_saved_search(
             search_metadata=search_request.search_metadata,
         )
 
-        db.add(saved_search)
-        await db.commit()
-        await db.refresh(saved_search)
-
         return CreateSavedSearchResponse(
             status="success", search=SavedSearchDetail.from_orm(saved_search)
         )
@@ -158,7 +172,7 @@ async def create_saved_search(
         raise
     except Exception as e:
         logger.error("Failed to create saved search", error=str(e))
-        await db.rollback()
+        # Note: db session rollback is handled by the service layer
         raise HTTPException(
             status_code=500, detail=f"Failed to create saved search: {str(e)}"
         )
@@ -172,6 +186,8 @@ async def list_saved_searches(
     search_type: Optional[str] = Query(None),
     is_favorite: Optional[bool] = Query(None),
     db: AsyncSession = Depends(get_async_session),
+    saved_search_service: SavedSearchService = Depends(get_saved_search_service),
+    analytics_service: AnalyticsService = Depends(get_analytics_service),
 ) -> ListSavedSearchResponse:
     """
     List saved searches for the current user/session.
@@ -196,51 +212,14 @@ async def list_saved_searches(
                 detail="Either x-user-id or x-session-id header is required",
             )
 
-        # Build query
-        query = select(SavedSearch)
-
-        # Filter by user or session
-        if user_info["user_id"]:
-            query = query.where(
-                or_(
-                    SavedSearch.user_id == user_info["user_id"],
-                    and_(
-                        SavedSearch.user_id.is_(None),
-                        SavedSearch.session_id == user_info["session_id"],
-                    ),
-                    SavedSearch.is_public == "true",
-                )
-            )
-        else:
-            query = query.where(
-                or_(
-                    SavedSearch.session_id == user_info["session_id"],
-                    SavedSearch.is_public == "true",
-                )
-            )
-
-        # Apply filters
-        if search_type:
-            query = query.where(SavedSearch.search_type == search_type)
-        if is_favorite is not None:
-            query = query.where(
-                SavedSearch.is_favorite == ("true" if is_favorite else "false")
-            )
-
-        # Order by last used, then by favorites, then by name
-        query = query.order_by(
-            desc(SavedSearch.is_favorite), desc(SavedSearch.last_used), SavedSearch.name
+        searches, total_count = await saved_search_service.list_saved_searches(
+            user_id=user_info["user_id"],
+            session_id=user_info["session_id"],
+            skip=skip,
+            limit=limit,
+            search_type=search_type,
+            is_favorite=is_favorite,
         )
-
-        # Get count
-        count_query = select(func.count()).select_from(query.subquery())
-        total_result = await db.execute(count_query)
-        total_count = total_result.scalar_one()
-
-        # Apply pagination
-        query = query.offset(skip).limit(limit)
-        result = await db.execute(query)
-        searches = result.scalars().all()
 
         # Track the list activity
         await analytics_service.track_activity(
@@ -275,7 +254,11 @@ async def list_saved_searches(
 
 @router.get("/{search_id}", response_model=GetSavedSearchResponse)
 async def get_saved_search(
-    search_id: int, request: Request, db: AsyncSession = Depends(get_async_session)
+    search_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_session),
+    saved_search_service: SavedSearchService = Depends(get_saved_search_service),
+    analytics_service: AnalyticsService = Depends(get_analytics_service),
 ) -> GetSavedSearchResponse:
     """
     Get a specific saved search.
@@ -291,17 +274,14 @@ async def get_saved_search(
     try:
         user_info = get_user_session(request)
 
-        # Get the search
-        query = select(SavedSearch).where(SavedSearch.id == search_id)
-        result = await db.execute(query)
-        search = result.scalar_one_or_none()
+        search = await saved_search_service.get_saved_search(search_id)
 
         if not search:
             raise HTTPException(status_code=404, detail="Saved search not found")
 
         # Check permissions
         can_access = (
-            search.is_public == "true"
+            search.is_public
             or (user_info["user_id"] and search.user_id == user_info["user_id"])
             or (
                 user_info["session_id"] and search.session_id == user_info["session_id"]
@@ -343,6 +323,8 @@ async def update_saved_search(
     search_update: SavedSearchUpdate,
     request: Request,
     db: AsyncSession = Depends(get_async_session),
+    saved_search_service: SavedSearchService = Depends(get_saved_search_service),
+    analytics_service: AnalyticsService = Depends(get_analytics_service),
 ) -> UpdateSavedSearchResponse:
     """
     Update a saved search.
@@ -359,50 +341,17 @@ async def update_saved_search(
     try:
         user_info = get_user_session(request)
 
-        # Get the search
-        query = select(SavedSearch).where(SavedSearch.id == search_id)
-        result = await db.execute(query)
-        search = result.scalar_one_or_none()
-
-        if not search:
-            raise HTTPException(status_code=404, detail="Saved search not found")
-
-        # Check permissions (only owner can update)
-        can_update = (
-            user_info["user_id"] and search.user_id == user_info["user_id"]
-        ) or (
-            not search.user_id
-            and user_info["session_id"]
-            and search.session_id == user_info["session_id"]
+        updated_search = await saved_search_service.update_saved_search(
+            search_id=search_id,
+            user_id=user_info["user_id"],
+            session_id=user_info["session_id"],
+            search_update=search_update,
         )
 
-        if not can_update:
+        if not updated_search:
             raise HTTPException(
-                status_code=403, detail="Permission denied to update this saved search"
+                status_code=404, detail="Saved search not found or permission denied"
             )
-
-        # Update fields
-        if search_update.name is not None:
-            search.name = search_update.name  # type: ignore[assignment]
-        if search_update.description is not None:
-            search.description = search_update.description  # type: ignore[assignment]
-        if search_update.search_query is not None:
-            search.search_query = search_update.search_query  # type: ignore[assignment]
-        if search_update.search_type is not None:
-            search.search_type = search_update.search_type  # type: ignore[assignment]
-        if search_update.search_filters is not None:
-            search.search_filters = search_update.search_filters  # type: ignore[assignment]
-        if search_update.is_public is not None:
-            search.is_public = search_update.is_public  # type: ignore[assignment]
-        if search_update.is_favorite is not None:
-            search.is_favorite = search_update.is_favorite  # type: ignore[assignment]
-        if search_update.search_metadata is not None:
-            search.search_metadata = search_update.search_metadata  # type: ignore[assignment]
-
-        search.updated_at = datetime.utcnow()  # type: ignore[assignment]
-
-        await db.commit()
-        await db.refresh(search)
 
         # Track the update
         await analytics_service.track_activity(
@@ -415,17 +364,19 @@ async def update_saved_search(
             resource_id=str(search_id),
         )
 
-        logger.info("Saved search updated", search_id=search_id, name=search.name)
+        logger.info(
+            "Saved search updated", search_id=search_id, name=updated_search.name
+        )
 
         return UpdateSavedSearchResponse(
-            status="success", search=SavedSearchDetail.from_orm(search)
+            status="success", search=SavedSearchDetail.from_orm(updated_search)
         )
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Failed to update saved search", search_id=search_id, error=str(e))
-        await db.rollback()
+        # Note: db session rollback is handled by the service layer
         raise HTTPException(
             status_code=500, detail=f"Failed to update saved search: {str(e)}"
         )
@@ -433,7 +384,11 @@ async def update_saved_search(
 
 @router.delete("/{search_id}")
 async def delete_saved_search(
-    search_id: int, request: Request, db: AsyncSession = Depends(get_async_session)
+    search_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_session),
+    saved_search_service: SavedSearchService = Depends(get_saved_search_service),
+    analytics_service: AnalyticsService = Depends(get_analytics_service),
 ) -> Dict[str, Any]:
     """
     Delete a saved search.
@@ -449,31 +404,16 @@ async def delete_saved_search(
     try:
         user_info = get_user_session(request)
 
-        # Get the search
-        query = select(SavedSearch).where(SavedSearch.id == search_id)
-        result = await db.execute(query)
-        search = result.scalar_one_or_none()
-
-        if not search:
-            raise HTTPException(status_code=404, detail="Saved search not found")
-
-        # Check permissions (only owner can delete)
-        can_delete = (
-            user_info["user_id"] and search.user_id == user_info["user_id"]
-        ) or (
-            not search.user_id
-            and user_info["session_id"]
-            and search.session_id == user_info["session_id"]
+        deleted_search = await saved_search_service.delete_saved_search(
+            search_id=search_id,
+            user_id=user_info["user_id"],
+            session_id=user_info["session_id"],
         )
 
-        if not can_delete:
+        if not deleted_search:
             raise HTTPException(
-                status_code=403, detail="Permission denied to delete this saved search"
+                status_code=404, detail="Saved search not found or permission denied"
             )
-
-        # Delete the search
-        await db.delete(search)
-        await db.commit()
 
         # Track the deletion
         await analytics_service.track_activity(
@@ -484,29 +424,41 @@ async def delete_saved_search(
             session_id=user_info["session_id"],
             user_id=user_info["user_id"],
             resource_id=str(search_id),
-            metadata={"deleted_search_name": search.name},
+            metadata={"deleted_search_name": deleted_search.name},
         )
 
-        logger.info("Saved search deleted", search_id=search_id, name=search.name)
+        logger.info(
+            "Saved search deleted", search_id=search_id, name=deleted_search.name
+        )
 
         return {
             "status": "success",
-            "message": f"Saved search '{search.name}' deleted successfully",
+            "message": f"Saved search '{deleted_search.name}' deleted successfully",
         }
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Failed to delete saved search", search_id=search_id, error=str(e))
-        await db.rollback()
+        # Note: db session rollback is handled by the service layer
         raise HTTPException(
             status_code=500, detail=f"Failed to delete saved search: {str(e)}"
         )
 
 
-@router.post("/{search_id}/execute")
+class ExecuteSavedSearchResponse(BaseModel):
+    status: str
+    search: Dict[str, Any]
+    execution_info: Dict[str, Any]
+
+
+@router.post("/{search_id}/execute", response_model=ExecuteSavedSearchResponse)
 async def execute_saved_search(
-    search_id: int, request: Request, db: AsyncSession = Depends(get_async_session)
+    search_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_session),
+    saved_search_service: SavedSearchService = Depends(get_saved_search_service),
+    analytics_service: AnalyticsService = Depends(get_analytics_service),
 ) -> Dict[str, Any]:
     """
     Execute a saved search and update its usage statistics.
@@ -522,33 +474,16 @@ async def execute_saved_search(
     try:
         user_info = get_user_session(request)
 
-        # Get the search
-        query = select(SavedSearch).where(SavedSearch.id == search_id)
-        result = await db.execute(query)
-        search = result.scalar_one_or_none()
-
-        if not search:
-            raise HTTPException(status_code=404, detail="Saved search not found")
-
-        # Check permissions
-        can_access = (
-            search.is_public == "true"
-            or (user_info["user_id"] and search.user_id == user_info["user_id"])
-            or (
-                user_info["session_id"] and search.session_id == user_info["session_id"]
-            )
+        search = await saved_search_service.execute_saved_search(
+            search_id=search_id,
+            user_id=user_info["user_id"],
+            session_id=user_info["session_id"],
         )
 
-        if not can_access:
+        if not search:
             raise HTTPException(
-                status_code=403, detail="Access denied to this saved search"
+                status_code=404, detail="Saved search not found or access denied"
             )
-
-        # Update usage statistics
-        search.last_used = datetime.utcnow()  # type: ignore[assignment]
-        search.use_count = (int(search.use_count) if search.use_count else 0) + 1  # type: ignore[assignment]
-
-        await db.commit()
 
         # Track the execution
         await analytics_service.track_activity(
@@ -594,9 +529,25 @@ async def execute_saved_search(
         )
 
 
-@router.get("/public/popular")
+class PopularSearchItem(BaseModel):
+    id: int
+    name: str
+    description: Optional[str]
+    search_type: str
+    use_count: int
+    last_used: Optional[datetime]
+    created_at: Optional[datetime]
+
+
+class PopularPublicSearchesResponse(BaseModel):
+    status: str
+    popular_searches: List[PopularSearchItem]
+
+
+@router.get("/public/popular", response_model=PopularPublicSearchesResponse)
 async def get_popular_public_searches(
-    limit: int = Query(10, ge=1, le=50), db: AsyncSession = Depends(get_async_session)
+    limit: int = Query(10, ge=1, le=50),
+    saved_search_service: SavedSearchService = Depends(get_saved_search_service),
 ) -> Dict[str, Any]:
     """
     Get popular public saved searches.
@@ -609,15 +560,7 @@ async def get_popular_public_searches(
         List of popular public searches
     """
     try:
-        query = (
-            select(SavedSearch)
-            .where(SavedSearch.is_public == "true")
-            .order_by(desc(SavedSearch.use_count), desc(SavedSearch.last_used))
-            .limit(limit)
-        )
-
-        result = await db.execute(query)
-        searches = result.scalars().all()
+        searches = await saved_search_service.get_popular_public_searches(limit=limit)
 
         return {
             "status": "success",
@@ -645,154 +588,4 @@ async def get_popular_public_searches(
         logger.error("Failed to get popular public searches", error=str(e))
         raise HTTPException(
             status_code=500, detail=f"Failed to get popular searches: {str(e)}"
-        )
-
-
-@router.post("/preferences")
-async def set_user_preference(
-    preference_request: UserPreferenceRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_async_session),
-) -> Dict[str, Any]:
-    """
-    Set a user preference.
-
-    Args:
-        preference_request: Preference data
-        request: FastAPI request object for user identification
-        db: Database session
-
-    Returns:
-        Preference setting confirmation
-    """
-    try:
-        user_info = get_user_session(request)
-
-        if not user_info["user_id"] and not user_info["session_id"]:
-            raise HTTPException(
-                status_code=400,
-                detail="Either x-user-id or x-session-id header is required",
-            )
-
-        # Check if preference exists
-        conditions = []
-        if user_info["user_id"]:
-            conditions.append(UserPreference.user_id == user_info["user_id"])
-        if user_info["session_id"]:
-            conditions.append(UserPreference.session_id == user_info["session_id"])
-
-        conditions.extend(
-            [
-                UserPreference.preference_type == preference_request.preference_type,
-                UserPreference.preference_key == preference_request.preference_key,
-            ]
-        )
-
-        query = select(UserPreference).where(and_(*conditions))
-        result = await db.execute(query)
-        existing_pref = result.scalar_one_or_none()
-
-        if existing_pref:
-            # Update existing preference
-            existing_pref.preference_value = preference_request.preference_value  # type: ignore[assignment]
-            existing_pref.updated_at = datetime.utcnow()  # type: ignore[assignment]
-            await db.commit()
-            pref_id = existing_pref.id
-        else:
-            # Create new preference
-            new_pref = UserPreference(
-                user_id=user_info["user_id"],
-                session_id=user_info["session_id"],
-                preference_type=preference_request.preference_type,
-                preference_key=preference_request.preference_key,
-                preference_value=preference_request.preference_value,
-            )
-            db.add(new_pref)
-            await db.commit()
-            await db.refresh(new_pref)
-            pref_id = new_pref.id
-
-        return {
-            "status": "success",
-            "preference": {
-                "id": pref_id,
-                "preference_type": preference_request.preference_type,
-                "preference_key": preference_request.preference_key,
-                "preference_value": preference_request.preference_value,
-            },
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to set user preference", error=str(e))
-        await db.rollback()
-        raise HTTPException(
-            status_code=500, detail=f"Failed to set preference: {str(e)}"
-        )
-
-
-@router.get("/preferences/{preference_type}")
-async def get_user_preferences(
-    preference_type: str,
-    request: Request,
-    db: AsyncSession = Depends(get_async_session),
-) -> Dict[str, Any]:
-    """
-    Get user preferences by type.
-
-    Args:
-        preference_type: Type of preferences to retrieve
-        request: FastAPI request object for user identification
-        db: Database session
-
-    Returns:
-        User preferences
-    """
-    try:
-        user_info = get_user_session(request)
-
-        if not user_info["user_id"] and not user_info["session_id"]:
-            raise HTTPException(
-                status_code=400,
-                detail="Either x-user-id or x-session-id header is required",
-            )
-
-        conditions = [UserPreference.preference_type == preference_type]
-        if user_info["user_id"]:
-            conditions.append(UserPreference.user_id == user_info["user_id"])
-        if user_info["session_id"]:
-            conditions.append(UserPreference.session_id == user_info["session_id"])
-
-        query = select(UserPreference).where(or_(*conditions))
-
-        result = await db.execute(query)
-        preferences = result.scalars().all()
-
-        return {
-            "status": "success",
-            "preferences": [
-                {
-                    "id": pref.id,
-                    "preference_key": pref.preference_key,
-                    "preference_value": pref.preference_value,
-                    "created_at": (
-                        pref.created_at.isoformat() if pref.created_at else None
-                    ),
-                    "updated_at": (
-                        pref.updated_at.isoformat() if pref.updated_at else None
-                    ),
-                }
-                for pref in preferences
-            ],
-        }
-
-    except Exception as e:
-        logger.error(
-            "Failed to get user preferences",
-            preference_type=preference_type,
-            error=str(e),
-        )
-        raise HTTPException(
-            status_code=500, detail=f"Failed to get preferences: {str(e)}"
         )

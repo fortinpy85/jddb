@@ -2,18 +2,28 @@
 API endpoints for performance monitoring and optimization.
 """
 
+import time
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
+
+# Third-party imports
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 
 from ...database.connection import get_async_session
-from ...services.embedding_service import optimized_embedding_service
+from ...services.embedding_service import EmbeddingService
 from ...utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+async def get_embedding_service() -> EmbeddingService:
+    """Dependency to get the embedding service."""
+    return EmbeddingService()
 
 
 class PerformanceStats(BaseModel):
@@ -34,13 +44,22 @@ class VectorSearchBenchmark(BaseModel):
     language_filter: Optional[str] = None
 
 
-@router.get("/stats", response_model=Dict[str, Any])
-async def get_performance_statistics(db: AsyncSession = Depends(get_async_session)):
+class PerformanceStatisticsResponse(BaseModel):
+    status: str
+    performance_stats: Dict[str, Any]
+    generated_at: str
+
+
+@router.get("/stats", response_model=PerformanceStatisticsResponse)
+async def get_performance_statistics(
+    db: AsyncSession = Depends(get_async_session),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+):
     """Get database performance statistics and index usage metrics."""
     try:
         logger.info("Retrieving performance statistics")
 
-        stats = await optimized_embedding_service.get_performance_stats(db)
+        stats = await embedding_service.get_performance_stats()
 
         return {
             "status": "success",
@@ -55,19 +74,25 @@ async def get_performance_statistics(db: AsyncSession = Depends(get_async_sessio
         )
 
 
-@router.post("/benchmark/vector-search")
+class VectorSearchBenchmarkResponse(BaseModel):
+    status: str
+    benchmark_results: Dict[str, Any]
+    generated_at: str
+
+
+@router.post("/benchmark/vector-search", response_model=VectorSearchBenchmarkResponse)
 async def benchmark_vector_search(
-    benchmark: VectorSearchBenchmark, db: AsyncSession = Depends(get_async_session)
+    benchmark: VectorSearchBenchmark,
+    db: AsyncSession = Depends(get_async_session),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
 ):
     """Benchmark vector search performance with different configurations."""
     try:
-        import time
-
         logger.info("Running vector search benchmark", query=benchmark.query_text)
 
         # Generate query embedding
         start_time = time.perf_counter()
-        query_embedding = await optimized_embedding_service.generate_embedding(
+        query_embedding = await embedding_service.generate_embedding(
             benchmark.query_text
         )
         embedding_time = time.perf_counter() - start_time
@@ -80,9 +105,8 @@ async def benchmark_vector_search(
         # Test standard similarity search
         start_time = time.perf_counter()
         similarity_results = (
-            await optimized_embedding_service.find_similar_chunks_optimized(
+            await embedding_service.find_similar_chunks_optimized(
                 query_embedding=query_embedding,
-                db=db,
                 limit=benchmark.limit,
                 similarity_threshold=benchmark.similarity_threshold,
                 classification_filter=(
@@ -99,9 +123,8 @@ async def benchmark_vector_search(
 
         # Test semantic search
         start_time = time.perf_counter()
-        semantic_results = await optimized_embedding_service.semantic_search_optimized(
+        semantic_results = await embedding_service.semantic_search_optimized(
             query=benchmark.query_text,
-            db=db,
             classification_filter=(
                 benchmark.classification_filter if benchmark.include_filters else None
             ),
@@ -151,14 +174,17 @@ async def benchmark_vector_search(
         raise HTTPException(status_code=500, detail=f"Benchmark failed: {str(e)}")
 
 
-@router.post("/optimize/indexes")
+class OptimizeDatabaseIndexesResponse(BaseModel):
+    status: str
+    optimization_results: Dict[str, Any]
+    message: str
+    generated_at: str
+
+
+@router.post("/optimize/indexes", response_model=OptimizeDatabaseIndexesResponse)
 async def optimize_database_indexes(db: AsyncSession = Depends(get_async_session)):
     """Run database optimization commands to improve performance."""
     try:
-        logger.info("Running database optimization")
-
-        from sqlalchemy import text
-
         # Analyze tables to update statistics
         analyze_commands = [
             "ANALYZE content_chunks;",
@@ -225,13 +251,17 @@ async def optimize_database_indexes(db: AsyncSession = Depends(get_async_session
         raise HTTPException(status_code=500, detail=f"Optimization failed: {str(e)}")
 
 
-@router.get("/health")
+class PerformanceHealthCheckResponse(BaseModel):
+    status: str
+    health_checks: List[Dict[str, Any]]
+    summary: Dict[str, Any]
+    generated_at: str
+
+
+@router.get("/health", response_model=PerformanceHealthCheckResponse)
 async def performance_health_check(db: AsyncSession = Depends(get_async_session)):
     """Check the health and performance status of key database operations."""
     try:
-        from sqlalchemy import text
-        import time
-
         health_checks = []
 
         # Test basic query performance

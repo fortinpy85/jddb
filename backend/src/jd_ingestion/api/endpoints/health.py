@@ -2,12 +2,16 @@
 Health check endpoints for monitoring and observability.
 """
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks
-from typing import Dict, Any, List
 from datetime import datetime
+from typing import Any, Dict, List
 
-from ...utils.monitoring import get_health_status, check_system_alerts, system_monitor
-from ...utils.logging import get_logger, log_business_metric, PerformanceTimer
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ...database.connection import get_async_session
+from ...utils.logging import PerformanceTimer, get_logger, log_business_metric
+from ...utils.monitoring import check_system_alerts, get_health_status, system_monitor
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["health"])
@@ -22,6 +26,17 @@ async def basic_health_check():
         "service": "jd-ingestion",
         "version": "1.0.0",
     }
+
+
+@router.get("/db", response_model=Dict[str, Any])
+async def health_check_db(db: AsyncSession = Depends(get_async_session)):
+    """Health check endpoint for database connection."""
+    try:
+        await db.execute(text("SELECT 1"))
+        return {"status": "healthy", "database": "connected", "version": "1.0.0"}
+    except Exception as e:
+        logger.error("Database health check failed", error=str(e))
+        raise HTTPException(status_code=503, detail="Service unavailable")
 
 
 @router.get("/status", response_model=Dict[str, Any])
