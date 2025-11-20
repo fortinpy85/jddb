@@ -9,7 +9,7 @@ import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { ChevronRight, Settings, HelpCircle, Menu, X } from "lucide-react";
+import { ChevronRight, Menu, X } from "lucide-react";
 
 interface NavigationItem {
   id: string;

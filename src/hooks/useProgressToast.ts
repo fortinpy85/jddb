@@ -51,7 +51,7 @@ export function useProgressToast() {
       });
 
       let startTime = Date.now();
-      let lastUpdateTime = startTime;
+      let _lastUpdateTime = startTime;
 
       const updateProgress = (
         value: number,
@@ -80,7 +80,7 @@ export function useProgressToast() {
           },
         });
 
-        lastUpdateTime = now;
+        _lastUpdateTime = now;
       };
 
       const complete = (message?: string) => {
@@ -207,11 +207,8 @@ function formatDuration(ms: number): string {
 export function createStepProgress(
   steps: string[],
 ): (currentStep: number, customMessage?: string) => number {
-  return (currentStep: number, customMessage?: string) => {
+  return (currentStep: number, _customMessage?: string) => {
     const progress = (currentStep / steps.length) * 100;
-    const stepMessage =
-      customMessage ||
-      `Step ${currentStep + 1} of ${steps.length}: ${steps[currentStep]}`;
     return progress;
   };
 }

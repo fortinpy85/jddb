@@ -32,8 +32,8 @@ export function ThemeProvider({
   defaultTheme = "system",
   storageKey = "ui-theme",
   enableSystem = true,
-  disableTransitionOnChange = false,
-  attribute = "class",
+  disableTransitionOnChange: _disableTransitionOnChange = false,
+  attribute: _attribute = "class",
   ...props
 }: ThemeProviderProps) {
   const [theme, setTheme] = useState<Theme>(() => {

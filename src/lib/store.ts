@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { JobDescription, ProcessingStats, IngestionStats } from "./types";
+import type { JobDescription, IngestionStats } from "./types";
 import { apiClient } from "@/lib/api";
 import type { JDDBApiClient } from "@/lib/api";
 import { logger } from "@/utils/logger";

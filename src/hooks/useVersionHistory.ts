@@ -5,7 +5,7 @@
  * Tracks state changes and provides navigation through history.
  */
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef } from "react";
 
 export interface VersionState {
   acceptedChangeIds: string[];

@@ -8,13 +8,7 @@ import type {
   ProcessingStats,
   SearchQuery,
   BulkUploadStatus,
-  FileMetadata,
-  StructuredFields,
-  CircuitBreakerState,
-  HealthIndicator,
-  FileProcessingResponse,
   UploadResponse,
-  TaskUploadResponse,
   ResilienceStats,
   HealthCheckResponse,
   JobListResponse,
@@ -74,7 +68,7 @@ function getApiBaseUrl(): string {
   // Basic URL validation for absolute URLs
   try {
     new URL(finalUrl.startsWith("http") ? finalUrl : `http://${finalUrl}`);
-  } catch (error) {
+  } catch {
     logger.warn(
       `Invalid API URL: ${finalUrl}, falling back to default: ${defaultUrl}`,
     );
@@ -167,7 +161,7 @@ export class JDDBApiClient {
       // not if it eventually succeeds after retries. So we disable retries.
       await this.request("/health", { method: "GET", retries: 0 });
       return true;
-    } catch (error) {
+    } catch {
       return false;
     }
   }
@@ -811,7 +805,7 @@ export class JDDBApiClient {
   // Bulk Upload Management
   async bulkUploadFiles(files: FileList): Promise<BulkUploadStatus> {
     const formData = new FormData();
-    Array.from(files).forEach((file, index) => {
+    Array.from(files).forEach((file, _index) => {
       formData.append(`files`, file);
     });
 
@@ -826,8 +820,8 @@ export class JDDBApiClient {
   async compareJobs({
     job_a_id,
     job_b_id,
-    comparison_types = ["similarity", "skill_gap", "requirements"],
-    include_details = true,
+    comparison_types: _comparison_types = ["similarity", "skill_gap", "requirements"],
+    include_details: _include_details = true,
   }: {
     job_a_id: number;
     job_b_id: number;
@@ -857,7 +851,7 @@ export class JDDBApiClient {
       include_sections: true,
     });
 
-    const mergedContent = `Merged content from job ${job1.job_number} and ${job2.job_number}.\n\n${job1.sections ? Object.values(job1.sections).join("\n") : ""}\n\n${job2.sections ? Object.values(job2.sections).join("\n") : ""}`;
+    const _mergedContent = `Merged content from job ${job1.job_number} and ${job2.job_number}.\n\n${job1.sections ? Object.values(job1.sections).join("\n") : ""}\n\n${job2.sections ? Object.values(job2.sections).join("\n") : ""}`;
 
     const newJob: JobDescription = {
       id: Math.floor(Math.random() * 10000),

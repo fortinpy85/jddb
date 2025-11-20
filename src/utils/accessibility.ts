@@ -3,7 +3,6 @@
  * Integrates axe-core for automated WCAG 2.0 compliance checking
  */
 
-import type React from "react";
 import { logger } from "@/utils/logger";
 
 /**

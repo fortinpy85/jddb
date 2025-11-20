@@ -21,33 +21,16 @@ import {
   FeatureCard,
   MetricCard,
 } from "@/components/ui/enhanced-card";
-import {
-  EnhancedNavigation,
-  EnhancedBreadcrumb,
-} from "@/components/ui/enhanced-navigation";
-import {
-  EnhancedSearch,
-  EnhancedFileUpload,
-  EnhancedInput,
-} from "@/components/ui/enhanced-forms";
-import { ActionButton, StatsCard } from "@/components/ui/design-system";
-import { cn } from "@/lib/utils";
+import { ActionButton } from "@/components/ui/design-system";
 import {
   Database,
   CheckCircle,
-  AlertCircle,
-  Clock,
   BarChart3,
-  FileText,
   Upload,
   Search,
-  Edit3,
   GitCompare,
   Activity,
   Palette,
-  Star,
-  TrendingUp,
-  Users,
   Zap,
   Shield,
   Smartphone,

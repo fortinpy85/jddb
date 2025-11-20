@@ -1,8 +1,5 @@
 // shadcn/ui compatible useToast hook
-import {
-  useToast as useToastOriginal,
-  Toast as ToastOriginal,
-} from "@/components/ui/toast";
+import { useToast as useToastOriginal } from "@/components/ui/toast";
 
 interface ToastOptions {
   title: string;

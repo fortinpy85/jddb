@@ -63,7 +63,8 @@ export interface UseAISuggestionsReturn {
 export function useAISuggestions(
   options: UseAISuggestionsOptions = {},
 ): UseAISuggestionsReturn {
-  const { autoFetch = false, debounceMs = 1000 } = options;
+  const { autoFetch: _autoFetch = false, debounceMs: _debounceMs = 1000 } =
+    options;
 
   const [suggestions, setSuggestions] = useState<AISuggestion[]>([]);
   const [isLoading, setIsLoading] = useState(false);
