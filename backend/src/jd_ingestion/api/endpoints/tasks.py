@@ -3,30 +3,35 @@ Task management API endpoints for Celery-based background processing.
 """
 
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
-from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Optional, List
+from pydantic import BaseModel
+from typing import Optional, List, Any, Dict
 from pathlib import Path
 
-from ...database.connection import get_async_session
-from ...tasks.processing_tasks import process_single_file_task, batch_process_files_task
-from ...tasks.embedding_tasks import (
-    generate_embeddings_for_job_task,
-    batch_generate_embeddings_task,
-    generate_missing_embeddings_task,
-)
-from ...tasks.celery_app import celery_app
-from ...config import settings
+from ...services.task_service import TaskService
 from ...utils.logging import get_logger
+from ...config.settings import settings
+
+
+async def get_task_service() -> TaskService:
+    return TaskService()
+
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["tasks"])
 
 
-@router.post("/upload")
+class UploadAndProcessFileResponse(BaseModel):
+    status: str
+    task_id: str
+    filename: str
+    message: str
+
+
+@router.post("/upload", response_model=UploadAndProcessFileResponse)
 async def upload_and_process_file(
     file: UploadFile = File(...),
     generate_embeddings: bool = True,
-    db: AsyncSession = Depends(get_async_session),
+    task_service: TaskService = Depends(get_task_service),
 ):
     """
     Upload a file and process it using Celery.
@@ -72,7 +77,9 @@ async def upload_and_process_file(
             f.write(content)
 
         # Submit to Celery
-        task = process_single_file_task.delay(str(temp_file_path), generate_embeddings)
+        task = task_service.submit_process_single_file_task(
+            str(temp_file_path), generate_embeddings
+        )
 
         logger.info(
             "File upload task submitted",
@@ -88,6 +95,8 @@ async def upload_and_process_file(
             "message": "File upload task submitted. Use /tasks/{task_id}/status to track progress.",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(
             "File upload submission failed", filename=file.filename, error=str(e)
@@ -97,12 +106,20 @@ async def upload_and_process_file(
         )
 
 
-@router.post("/batch-process")
+class BatchProcessDirectoryResponse(BaseModel):
+    status: str
+    task_id: str
+    directory: str
+    message: str
+
+
+@router.post("/batch-process", response_model=BatchProcessDirectoryResponse)
 async def batch_process_directory(
     directory_path: str,
     max_files: Optional[int] = None,
     recursive: bool = True,
     generate_embeddings: bool = True,
+    task_service: TaskService = Depends(get_task_service),
 ):
     """
     Start batch processing of files in a directory using Celery.
@@ -123,7 +140,7 @@ async def batch_process_directory(
             raise HTTPException(status_code=400, detail="Directory does not exist")
 
         # Submit batch processing task to Celery
-        task = batch_process_files_task.delay(
+        task = task_service.submit_batch_process_files_task(
             directory_path, max_files, recursive, generate_embeddings
         )
 
@@ -141,6 +158,8 @@ async def batch_process_directory(
             "message": "Batch processing task submitted. Use /tasks/{task_id}/status to track progress.",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(
             "Batch processing submission failed", directory=directory_path, error=str(e)
@@ -150,8 +169,18 @@ async def batch_process_directory(
         )
 
 
-@router.post("/generate-embeddings")
-async def generate_embeddings_for_job(job_id: int):
+class GenerateEmbeddingsForJobResponse(BaseModel):
+    status: str
+    task_id: str
+    job_id: int
+    message: str
+
+
+@router.post("/generate-embeddings", response_model=GenerateEmbeddingsForJobResponse)
+async def generate_embeddings_for_job(
+    job_id: int,
+    task_service: TaskService = Depends(get_task_service),
+):
     """
     Generate embeddings for a specific job using Celery.
 
@@ -163,7 +192,7 @@ async def generate_embeddings_for_job(job_id: int):
     """
     try:
         # Submit embedding generation task to Celery
-        task = generate_embeddings_for_job_task.delay(job_id)
+        task = task_service.submit_generate_embeddings_for_job_task(job_id)
 
         logger.info(
             "Embedding generation task submitted", job_id=job_id, task_id=task.id
@@ -176,6 +205,8 @@ async def generate_embeddings_for_job(job_id: int):
             "message": "Embedding generation task submitted. Use /tasks/{task_id}/status to track progress.",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(
             "Embedding generation submission failed", job_id=job_id, error=str(e)
@@ -185,8 +216,20 @@ async def generate_embeddings_for_job(job_id: int):
         )
 
 
-@router.post("/batch-generate-embeddings")
-async def batch_generate_embeddings(job_ids: List[int]):
+class BatchGenerateEmbeddingsResponse(BaseModel):
+    status: str
+    task_id: str
+    job_ids: List[int]
+    message: str
+
+
+@router.post(
+    "/batch-generate-embeddings", response_model=BatchGenerateEmbeddingsResponse
+)
+async def batch_generate_embeddings(
+    job_ids: List[int],
+    task_service: TaskService = Depends(get_task_service),
+):
     """
     Generate embeddings for multiple jobs using Celery.
 
@@ -201,7 +244,7 @@ async def batch_generate_embeddings(job_ids: List[int]):
             raise HTTPException(status_code=400, detail="No job IDs provided")
 
         # Submit batch embedding generation task to Celery
-        task = batch_generate_embeddings_task.delay(job_ids)
+        task = task_service.submit_batch_generate_embeddings_task(job_ids)
 
         logger.info(
             "Batch embedding generation task submitted",
@@ -216,6 +259,8 @@ async def batch_generate_embeddings(job_ids: List[int]):
             "message": "Batch embedding generation task submitted. Use /tasks/{task_id}/status to track progress.",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Batch embedding generation submission failed", error=str(e))
         raise HTTPException(
@@ -224,8 +269,20 @@ async def batch_generate_embeddings(job_ids: List[int]):
         )
 
 
-@router.post("/generate-missing-embeddings")
-async def generate_missing_embeddings(limit: Optional[int] = None):
+class GenerateMissingEmbeddingsResponse(BaseModel):
+    status: str
+    task_id: str
+    limit: Optional[int]
+    message: str
+
+
+@router.post(
+    "/generate-missing-embeddings", response_model=GenerateMissingEmbeddingsResponse
+)
+async def generate_missing_embeddings(
+    limit: Optional[int] = None,
+    task_service: TaskService = Depends(get_task_service),
+):
     """
     Generate embeddings for all chunks that don't have them using Celery.
 
@@ -237,7 +294,7 @@ async def generate_missing_embeddings(limit: Optional[int] = None):
     """
     try:
         # Submit missing embeddings generation task to Celery
-        task = generate_missing_embeddings_task.delay(limit)
+        task = task_service.submit_generate_missing_embeddings_task(limit)
 
         logger.info(
             "Missing embeddings generation task submitted", limit=limit, task_id=task.id
@@ -250,6 +307,8 @@ async def generate_missing_embeddings(limit: Optional[int] = None):
             "message": "Missing embeddings generation task submitted. Use /tasks/{task_id}/status to track progress.",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Missing embeddings generation submission failed", error=str(e))
         raise HTTPException(
@@ -258,8 +317,22 @@ async def generate_missing_embeddings(limit: Optional[int] = None):
         )
 
 
-@router.get("/{task_id}/status")
-async def get_task_status(task_id: str):
+class TaskStatusResponse(BaseModel):
+    task_id: str
+    status: str
+    ready: bool
+    successful: Optional[bool]
+    failed: Optional[bool]
+    result: Optional[Any] = None
+    error: Optional[str] = None
+    info: Optional[Dict[str, Any]] = None
+
+
+@router.get("/{task_id}/status", response_model=TaskStatusResponse)
+async def get_task_status(
+    task_id: str,
+    task_service: TaskService = Depends(get_task_service),
+):
     """
     Get the status of a Celery task.
 
@@ -271,7 +344,7 @@ async def get_task_status(task_id: str):
     """
     try:
         # Get task result from Celery
-        result = celery_app.AsyncResult(task_id)
+        result = task_service.get_task_result(task_id)
 
         response = {
             "task_id": task_id,
@@ -294,6 +367,8 @@ async def get_task_status(task_id: str):
 
         return response
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Failed to get task status", task_id=task_id, error=str(e))
         raise HTTPException(
@@ -301,8 +376,17 @@ async def get_task_status(task_id: str):
         )
 
 
-@router.get("/{task_id}/result")
-async def get_task_result(task_id: str):
+class TaskResultResponse(BaseModel):
+    task_id: str
+    status: str
+    result: Any
+
+
+@router.get("/{task_id}/result", response_model=TaskResultResponse)
+async def get_task_result(
+    task_id: str,
+    task_service: TaskService = Depends(get_task_service),
+):
     """
     Get the result of a completed Celery task.
 
@@ -314,7 +398,7 @@ async def get_task_result(task_id: str):
     """
     try:
         # Get task result from Celery
-        result = celery_app.AsyncResult(task_id)
+        result = task_service.get_task_result(task_id)
 
         if not result.ready():
             raise HTTPException(status_code=202, detail="Task not yet completed")
@@ -335,8 +419,17 @@ async def get_task_result(task_id: str):
         )
 
 
-@router.delete("/{task_id}")
-async def cancel_task(task_id: str):
+class CancelTaskResponse(BaseModel):
+    task_id: str
+    status: str
+    message: str
+
+
+@router.delete("/{task_id}", response_model=CancelTaskResponse)
+async def cancel_task(
+    task_id: str,
+    task_service: TaskService = Depends(get_task_service),
+):
     """
     Cancel a running Celery task.
 
@@ -348,7 +441,7 @@ async def cancel_task(task_id: str):
     """
     try:
         # Revoke task in Celery
-        celery_app.control.revoke(task_id, terminate=True)
+        task_service.cancel_task(task_id)
 
         logger.info("Task cancelled", task_id=task_id)
 
@@ -358,13 +451,31 @@ async def cancel_task(task_id: str):
             "message": "Task cancellation requested",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Failed to cancel task", task_id=task_id, error=str(e))
         raise HTTPException(status_code=500, detail=f"Failed to cancel task: {str(e)}")
 
 
-@router.get("/")
-async def list_active_tasks():
+class ActiveTaskItem(BaseModel):
+    task_id: str
+    task_name: str
+    worker: str
+    args: List[Any]
+    kwargs: Dict[str, Any]
+
+
+class ListActiveTasksResponse(BaseModel):
+    active_tasks: List[ActiveTaskItem]
+    total_active: int
+    workers: List[str]
+
+
+@router.get("/", response_model=ListActiveTasksResponse)
+async def list_active_tasks(
+    task_service: TaskService = Depends(get_task_service),
+):
     """
     List all active tasks in Celery.
 
@@ -372,33 +483,19 @@ async def list_active_tasks():
         List of active tasks
     """
     try:
-        # Get active tasks from Celery
-        inspect = celery_app.control.inspect()
-        active_tasks = inspect.active()
+        result = task_service.list_active_tasks()
 
-        if not active_tasks:
-            return {"active_tasks": [], "total_active": 0}
-
-        # Flatten and format task info
-        all_tasks = []
-        for worker, tasks in active_tasks.items():
-            for task in tasks:
-                all_tasks.append(
-                    {
-                        "task_id": task["id"],
-                        "task_name": task["name"],
-                        "worker": worker,
-                        "args": task["args"],
-                        "kwargs": task["kwargs"],
-                    }
-                )
+        if not result["active_tasks"]:
+            return {"active_tasks": [], "total_active": 0, "workers": []}
 
         return {
-            "active_tasks": all_tasks,
-            "total_active": len(all_tasks),
-            "workers": list(active_tasks.keys()),
+            "active_tasks": result["active_tasks"],
+            "total_active": result["total_active"],
+            "workers": result["workers"],
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Failed to list active tasks", error=str(e))
         raise HTTPException(
@@ -406,8 +503,17 @@ async def list_active_tasks():
         )
 
 
-@router.get("/stats")
-async def get_task_stats():
+class TaskStatsResponse(BaseModel):
+    workers: Dict[str, Any]
+    tasks: Dict[str, int]
+    registered_tasks: List[str]
+    queues: List[str]
+
+
+@router.get("/stats", response_model=TaskStatsResponse)
+async def get_task_stats(
+    task_service: TaskService = Depends(get_task_service),
+):
     """
     Get Celery task statistics.
 
@@ -415,35 +521,10 @@ async def get_task_stats():
         Task statistics
     """
     try:
-        inspect = celery_app.control.inspect()
+        return task_service.get_task_statistics()
 
-        # Get various task stats
-        active_tasks = inspect.active() or {}
-        scheduled_tasks = inspect.scheduled() or {}
-        reserved_tasks = inspect.reserved() or {}
-        registered_tasks = inspect.registered() or {}
-
-        # Count tasks
-        total_active = sum(len(tasks) for tasks in active_tasks.values())
-        total_scheduled = sum(len(tasks) for tasks in scheduled_tasks.values())
-        total_reserved = sum(len(tasks) for tasks in reserved_tasks.values())
-
-        # Get worker info
-        workers = list(active_tasks.keys()) if active_tasks else []
-
-        return {
-            "workers": {"total": len(workers), "active_workers": workers},
-            "tasks": {
-                "active": total_active,
-                "scheduled": total_scheduled,
-                "reserved": total_reserved,
-            },
-            "registered_tasks": (
-                list(registered_tasks.values())[0] if registered_tasks else []
-            ),
-            "queues": ["processing", "embeddings"],  # Our configured queues
-        }
-
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Failed to get task stats", error=str(e))
         raise HTTPException(

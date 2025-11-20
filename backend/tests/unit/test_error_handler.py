@@ -42,7 +42,7 @@ class TestErrorHandler:
     def test_error_handler_initialization(self, error_handler):
         """Test error handler initializes correctly."""
         assert error_handler is not None
-        assert hasattr(error_handler, "handle_exception")
+        assert hasattr(error_handler, "handle_sync_exception")
 
     def test_error_classification_database_errors(self, error_handler):
         """Test classification of database-related errors."""
@@ -62,18 +62,19 @@ class TestErrorHandler:
         """Test async function error handling if decorator exists."""
         call_count = 0
 
-        @error_handler.handle_exceptions
         async def test_async_function():
             nonlocal call_count
             call_count += 1
             if call_count == 1:
-                raise ValueError("First call fails")
+                raise DatabaseConnectionException("Connection failed")
             return "success"
 
-        # This test assumes the decorator exists and handles retries
-        # If not implemented, we test basic error propagation
-        with pytest.raises(ValueError):
+        # Test error handling with async exception handler
+        try:
             await test_async_function()
+        except DatabaseConnectionException as e:
+            result = await error_handler.handle_async_exception(e, raise_http=False)
+            assert isinstance(result, JDDBBaseException)
 
         assert call_count == 1
 
@@ -81,17 +82,19 @@ class TestErrorHandler:
         """Test sync function error handling if decorator exists."""
         call_count = 0
 
-        @error_handler.handle_exceptions
         def test_sync_function():
             nonlocal call_count
             call_count += 1
             if call_count == 1:
-                raise ValueError("First call fails")
+                raise DatabaseConnectionException("Connection failed")
             return "success"
 
-        # Test basic error propagation
-        with pytest.raises(ValueError):
+        # Test error handling with sync exception handler
+        try:
             test_sync_function()
+        except DatabaseConnectionException as e:
+            result = error_handler.handle_sync_exception(e, raise_http=False)
+            assert isinstance(result, JDDBBaseException)
 
         assert call_count == 1
 
@@ -100,13 +103,13 @@ class TestErrorHandler:
         # Test various custom exceptions
         exceptions_to_test = [
             DatabaseConnectionException("DB connection failed"),
-            DatabaseQueryException("Query failed"),
-            ExternalAPIException("API call failed"),
-            FileProcessingException("File processing failed"),
+            DatabaseQueryException("query", "Query failed"),
+            ExternalAPIException("OpenAI", "API call failed"),
+            FileProcessingException("file.txt", "File processing failed"),
             ValidationException("Validation failed"),
-            RateLimitExceededException("Rate limit exceeded"),
-            SystemResourceException("System resource exhausted"),
-            MemoryException("Out of memory"),
+            RateLimitExceededException("OpenAI"),
+            SystemResourceException("memory", "System resource exhausted"),
+            MemoryException("large_file_processing"),
         ]
 
         for exception in exceptions_to_test:
@@ -133,17 +136,18 @@ class TestErrorHandler:
         """Test error logging integration."""
         with patch("jd_ingestion.utils.error_handler.logger") as mock_logger:
             # Test that errors are logged appropriately
-            test_error = ValueError("Test error for logging")
+            test_error = DatabaseConnectionException("Test error for logging")
 
             try:
                 raise test_error
-            except ValueError as e:
-                # Simulate error handler logging
-                error_handler.log_error(e, context={"operation": "test"})
+            except DatabaseConnectionException as e:
+                # Simulate error handler logging via handle_sync_exception
+                error_handler.handle_sync_exception(
+                    e, context={"operation": "test"}, raise_http=False
+                )
 
-            # Verify logging was called (if log_error method exists)
-            if hasattr(error_handler, "log_error"):
-                mock_logger.error.assert_called()
+            # Verify logging was called
+            mock_logger.error.assert_called()
 
     def test_error_recovery_suggestions(self, error_handler):
         """Test error recovery suggestions if implemented."""
@@ -242,7 +246,7 @@ class TestErrorHandler:
 
     def test_api_error_handling(self, error_handler, mock_request):
         """Test API-specific error handling."""
-        api_error = ExternalAPIException("OpenAI API rate limit exceeded")
+        api_error = ExternalAPIException("OpenAI", "OpenAI API rate limit exceeded")
 
         if hasattr(error_handler, "handle_api_error"):
             response = error_handler.handle_api_error(api_error, mock_request)
@@ -266,7 +270,7 @@ class TestErrorHandler:
 
     def test_file_processing_error_recovery(self, error_handler):
         """Test file processing error recovery."""
-        file_error = FileProcessingException("Corrupted file header")
+        file_error = FileProcessingException("file.txt", "Corrupted file header")
 
         recovery_actions = []
         if hasattr(error_handler, "get_file_recovery_actions"):
@@ -317,8 +321,11 @@ class TestErrorHandler:
         error_mappings = [
             (DatabaseConnectionException("DB error"), "DB_CONNECTION_FAILED"),
             (ValidationException("Validation error"), "VALIDATION_FAILED"),
-            (FileProcessingException("File error"), "FILE_PROCESSING_FAILED"),
-            (ExternalAPIException("API error"), "EXTERNAL_API_FAILED"),
+            (
+                FileProcessingException("file.txt", "File error"),
+                "FILE_PROCESSING_FAILED",
+            ),
+            (ExternalAPIException("OpenAI", "API error"), "EXTERNAL_API_FAILED"),
         ]
 
         for exception, expected_code in error_mappings:

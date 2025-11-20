@@ -23,16 +23,16 @@ celery_app = Celery(
 # Configure Celery with production-ready settings
 celery_app.conf.update(
     # Task execution and serialization
-    task_serializer=settings.celery_task_serializer,
+    task_serializer=settings.celery.task_serializer,
     accept_content=settings.celery_accept_content_list,
-    result_serializer=settings.celery_result_serializer,
+    result_serializer=settings.celery.result_serializer,
     timezone="UTC",
     enable_utc=True,
     # Production optimizations
-    task_compression=settings.celery_task_compression,
-    result_compression=settings.celery_result_compression,
-    task_always_eager=settings.celery_task_always_eager,
-    task_eager_propagates=settings.celery_task_eager_propagates,
+    task_compression=settings.celery.task_compression,
+    result_compression=settings.celery.result_compression,
+    task_always_eager=settings.celery.task_always_eager,
+    task_eager_propagates=settings.celery.task_eager_propagates,
     # Task routing
     task_routes={
         "jd_ingestion.tasks.processing_tasks.*": {"queue": "processing"},
@@ -40,30 +40,30 @@ celery_app.conf.update(
         "jd_ingestion.tasks.quality_tasks.*": {"queue": "quality"},
     },
     # Worker configuration
-    worker_concurrency=settings.celery_worker_concurrency,
-    worker_prefetch_multiplier=settings.celery_worker_prefetch_multiplier,
-    worker_max_tasks_per_child=settings.celery_worker_max_tasks_per_child,
-    worker_max_memory_per_child=settings.celery_worker_max_memory_per_child,
-    worker_disable_rate_limits=settings.celery_worker_disable_rate_limits,
+    worker_concurrency=settings.celery.worker_concurrency,
+    worker_prefetch_multiplier=settings.celery.worker_prefetch_multiplier,
+    worker_max_tasks_per_child=settings.celery.worker_max_tasks_per_child,
+    worker_max_memory_per_child=settings.celery.worker_max_memory_per_child,
+    worker_disable_rate_limits=settings.celery.worker_disable_rate_limits,
     worker_hijack_root_logger=False,
-    task_acks_late=settings.celery_task_acks_late,
+    task_acks_late=settings.celery.task_acks_late,
     # Task timeouts and retries
-    task_soft_time_limit=settings.celery_task_soft_time_limit,
-    task_time_limit=settings.celery_task_time_limit,
-    task_default_retry_delay=settings.celery_task_default_retry_delay,
-    task_max_retries=settings.celery_task_max_retries,
+    task_soft_time_limit=settings.celery.task_soft_time_limit,
+    task_time_limit=settings.celery.task_time_limit,
+    task_default_retry_delay=settings.celery.task_default_retry_delay,
+    task_max_retries=settings.celery.task_max_retries,
     # Enhanced retry configuration
     task_retry_backoff=True,
     task_retry_backoff_max=300,  # Maximum retry delay (5 minutes)
     task_retry_jitter=True,
     # Connection and reliability
-    task_reject_on_worker_lost=settings.celery_task_reject_on_worker_lost,
+    task_reject_on_worker_lost=settings.celery.task_reject_on_worker_lost,
     task_acks_on_failure_or_timeout=True,
-    broker_connection_retry_on_startup=settings.celery_broker_connection_retry_on_startup,
-    broker_connection_retry=settings.celery_broker_connection_retry,
-    broker_connection_max_retries=settings.celery_broker_connection_max_retries,
+    broker_connection_retry_on_startup=settings.celery.broker_connection_retry_on_startup,
+    broker_connection_retry=settings.celery.broker_connection_retry,
+    broker_connection_max_retries=settings.celery.broker_connection_max_retries,
     # Result backend settings
-    result_expires=settings.celery_result_expires,
+    result_expires=settings.celery.result_expires,
     # Monitoring and events
     worker_send_task_events=True,
     task_send_sent_event=True,

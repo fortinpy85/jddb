@@ -63,6 +63,7 @@ async def get_search_service() -> "SearchService":
 async def get_cache_service() -> CacheService:
     return CacheService()
 
+
 logger = get_logger(__name__)
 router = APIRouter()
 

@@ -890,37 +890,123 @@ class TestAnalyticsEndpointsEdgeCases:
 class TestSkillsAnalyticsEndpoints:
     """Test skills analytics endpoints."""
 
+    def _setup_mock_db_for_skills(self, mock_skills_data=None, total_count=5):
+        """Helper to set up mock database for skills queries."""
+        from unittest.mock import MagicMock
+
+        mock_db = AsyncMock()
+
+        # Default mock skills if not provided
+        if mock_skills_data is None:
+            mock_skill = MagicMock()
+            mock_skill.id = 1
+            mock_skill.lightcast_id = "skill_001"
+            mock_skill.name = "Python"
+            mock_skill.skill_type = "technical"
+            mock_skill.category = "Programming"
+            mock_skill.subcategory = "Languages"
+            mock_skill.job_count = 10
+            mock_skill.avg_confidence = 0.85
+            mock_skill.max_confidence = 0.95
+            mock_skills_data = [mock_skill]
+
+        # Mock count query result
+        mock_count_result = MagicMock()
+        mock_count_result.scalar_one.return_value = total_count
+
+        # Mock skills query result with proper async database pattern
+        mock_skills_result = MagicMock()
+        mock_scalars = MagicMock()
+        mock_scalars.all.return_value = mock_skills_data
+        mock_skills_result.scalars.return_value = mock_scalars
+        mock_skills_result.all.return_value = mock_skills_data
+
+        # Mock execute to return appropriate results based on query type
+        execute_call_count = [0]
+
+        async def mock_execute(query):
+            execute_call_count[0] += 1
+            # First call is count query, subsequent calls are data queries
+            if execute_call_count[0] == 1 or "count(*)" in str(query).lower():
+                return mock_count_result
+            else:
+                return mock_skills_result
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+        return mock_db
+
+    def _setup_get_async_session_mock(self, mock_db):
+        """Helper to set up get_async_session mock callable that returns the db directly."""
+
+        # The dependency override should return the db directly, not a generator
+        # FastAPI will handle the async context manager protocol
+        async def mock_session_gen():
+            yield mock_db
+
+        return mock_session_gen
+
     @pytest.mark.asyncio
     async def test_get_skills_inventory_success(self):
         """Test successful skills inventory retrieval."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get("/api/analytics/skills/inventory")
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        assert "total" in data
-        assert "limit" in data
-        assert "offset" in data
-        assert "skills" in data
-        assert isinstance(data["skills"], list)
+        mock_db = self._setup_mock_db_for_skills()
+
+        # Override the dependency with FastAPI's dependency override mechanism
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get("/api/analytics/skills/inventory")
+            assert response.status_code == 200
+
+            data = response.json()
+            assert "total" in data
+            assert "limit" in data
+            assert "offset" in data
+            assert "skills" in data
+            assert isinstance(data["skills"], list)
+        finally:
+            # Clean up the dependency override
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_get_skills_inventory_with_search(self):
         """Test skills inventory with search filter."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get("/api/analytics/skills/inventory?search=python")
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        assert "skills" in data
+        mock_db = self._setup_mock_db_for_skills()
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get("/api/analytics/skills/inventory?search=python")
+            assert response.status_code == 200
+
+            data = response.json()
+            assert "skills" in data
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
-    async def test_get_skills_inventory_with_skill_type(self):
+    @patch("jd_ingestion.api.endpoints.analytics.get_async_session")
+    async def test_get_skills_inventory_with_skill_type(self, mock_get_session):
         """Test skills inventory with skill type filter."""
+        mock_db = self._setup_mock_db_for_skills()
+
+        # Configure the mock to behave like an async context manager
+        mock_async_session = AsyncMock()
+        mock_async_session.__aenter__.return_value = mock_db
+        mock_get_session.return_value = mock_async_session
+
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as ac:
@@ -935,81 +1021,143 @@ class TestSkillsAnalyticsEndpoints:
     @pytest.mark.asyncio
     async def test_get_skills_inventory_with_min_job_count(self):
         """Test skills inventory with minimum job count filter."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get("/api/analytics/skills/inventory?min_job_count=5")
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        assert "skills" in data
+        mock_db = self._setup_mock_db_for_skills()
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get(
+                    "/api/analytics/skills/inventory?min_job_count=5"
+                )
+            assert response.status_code == 200
+
+            data = response.json()
+            assert "skills" in data
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_get_skills_inventory_with_pagination(self):
         """Test skills inventory with pagination parameters."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get(
-                "/api/analytics/skills/inventory?limit=50&offset=10"
-            )
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        assert data["limit"] == 50
-        assert data["offset"] == 10
+        mock_db = self._setup_mock_db_for_skills()
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get(
+                    "/api/analytics/skills/inventory?limit=50&offset=10"
+                )
+            assert response.status_code == 200
+
+            data = response.json()
+            assert data["limit"] == 50
+            assert data["offset"] == 10
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_get_skills_inventory_with_all_filters(self):
         """Test skills inventory with all filters combined."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get(
-                "/api/analytics/skills/inventory?search=data&skill_type=technical&min_job_count=3&limit=20"
-            )
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        assert "skills" in data
-        assert data["limit"] == 20
+        mock_db = self._setup_mock_db_for_skills()
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get(
+                    "/api/analytics/skills/inventory?search=data&skill_type=technical&min_job_count=3&limit=20"
+                )
+            assert response.status_code == 200
+
+            data = response.json()
+            assert "skills" in data
+            assert data["limit"] == 20
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_get_top_skills_success(self):
         """Test successful top skills retrieval."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get("/api/analytics/skills/top")
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        assert "top_skills" in data
-        assert isinstance(data["top_skills"], list)
+        mock_db = self._setup_mock_db_for_skills()
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get("/api/analytics/skills/top")
+            assert response.status_code == 200
+
+            data = response.json()
+            assert "top_skills" in data
+            assert isinstance(data["top_skills"], list)
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_get_top_skills_with_limit(self):
         """Test top skills with custom limit."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get("/api/analytics/skills/top?limit=20")
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        assert "top_skills" in data
+        mock_db = self._setup_mock_db_for_skills()
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get("/api/analytics/skills/top?limit=20")
+            assert response.status_code == 200
+
+            data = response.json()
+            assert "top_skills" in data
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_get_top_skills_with_type_filter(self):
         """Test top skills filtered by skill type."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get("/api/analytics/skills/top?skill_type=soft")
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        assert "top_skills" in data
+        mock_db = self._setup_mock_db_for_skills()
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get("/api/analytics/skills/top?skill_type=soft")
+            assert response.status_code == 200
+
+            data = response.json()
+            assert "top_skills" in data
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_get_top_skills_limit_validation(self):
@@ -1024,32 +1172,74 @@ class TestSkillsAnalyticsEndpoints:
     @pytest.mark.asyncio
     async def test_get_skill_types_success(self):
         """Test successful skill types distribution retrieval."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get("/api/analytics/skills/types")
-        assert response.status_code == 200
+        from jd_ingestion.database.connection import get_async_session
+        from unittest.mock import MagicMock
 
-        data = response.json()
-        assert "skill_types" in data
-        assert isinstance(data["skill_types"], list)
+        # Mock skill types result
+        mock_type1 = MagicMock()
+        mock_type1.skill_type = "technical"
+        mock_type1.skill_count = 50
+
+        mock_type2 = MagicMock()
+        mock_type2.skill_type = "soft"
+        mock_type2.skill_count = 30
+
+        mock_result = MagicMock()
+        mock_result.all.return_value = [mock_type1, mock_type2]
+
+        mock_db = AsyncMock()
+        mock_db.execute = AsyncMock(return_value=mock_result)
+
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
+        )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get("/api/analytics/skills/types")
+            assert response.status_code == 200
+
+            data = response.json()
+            assert "skill_types" in data
+            assert isinstance(data["skill_types"], list)
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_get_skills_statistics_success(self):
         """Test successful skills statistics retrieval."""
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
-            response = await ac.get("/api/analytics/skills/stats")
-        assert response.status_code == 200
+        from unittest.mock import MagicMock
+        from jd_ingestion.database.connection import get_async_session
 
-        data = response.json()
-        # Check for expected statistics fields
-        assert (
-            "total_unique_skills" in data
-            or "total_skills" in data
-            or "statistics" in data
+        # Mock statistics result
+        mock_result = MagicMock()
+        mock_result.scalar_one.return_value = 100
+
+        mock_db = AsyncMock()
+        mock_db.execute = AsyncMock(return_value=mock_result)
+
+        app.dependency_overrides[get_async_session] = (
+            self._setup_get_async_session_mock(mock_db)
         )
+
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as ac:
+                response = await ac.get("/api/analytics/skills/stats")
+            assert response.status_code == 200
+
+            data = response.json()
+            # Check for expected statistics fields
+            assert (
+                "total_unique_skills" in data
+                or "total_skills" in data
+                or "statistics" in data
+            )
+        finally:
+            app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
     async def test_skills_inventory_invalid_min_job_count(self):

@@ -8,7 +8,7 @@ and career path recommendations using semantic embeddings and NLP.
 
 from typing import List, Dict, Any, Tuple, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, func
+from sqlalchemy import select, and_
 from sqlalchemy.orm import selectinload
 import openai
 import json
@@ -21,7 +21,6 @@ from ..database.models import (
     JobMetadata,
     ContentChunk,
     JobComparison,
-    JobSkill,
 )
 from ..config import settings
 from ..utils.logging import get_logger
@@ -33,7 +32,7 @@ class JobAnalysisService:
     """Service for advanced job analysis and comparison features."""
 
     def __init__(self):
-        self.openai_client = openai.AsyncOpenAI(api_key=settings.openai_api_key)
+        self.openai_client = openai.AsyncOpenAI(api_key=settings.openai.api_key)
 
     async def get_compensation_analysis(
         self,
@@ -358,26 +357,9 @@ class JobAnalysisService:
     ) -> List[Dict[str, Any]]:
         """Extract skills from a job description using NLP."""
 
-        if not refresh:
-            # Check if we have cached skills
-            cached_skills_query = select(JobSkill).where(JobSkill.job_id == job_id)
-            cached_result = await db.execute(cached_skills_query)
-            cached_skills = cached_result.scalars().all()
-
-            if cached_skills:
-                return [
-                    {
-                        "category": skill.skill_category,
-                        "name": skill.skill_name,  # type: ignore[attr-defined]
-                        "level": skill.proficiency_level
-                        or ("required" if skill.is_required else "preferred"),
-                        "confidence": float(skill.confidence_score)
-                        if skill.confidence_score
-                        else 0.0,  # type: ignore[attr-defined]
-                        "context": skill.extracted_context,
-                    }
-                    for skill in cached_skills
-                ]
+        # Note: JobSkill model removed - skill extraction now handled by OpenAI API
+        # Legacy caching code removed as part of code simplification
+        # Always extract skills fresh from job description
 
         # Get job with sections
         job_query = (
@@ -466,27 +448,16 @@ class JobAnalysisService:
     async def _save_extracted_skills(
         self, db: AsyncSession, job_id: int, skills: List[Dict[str, Any]]
     ):
-        """Save extracted skills to database."""
+        """Save extracted skills to database.
 
-        # Delete existing skills for this job
-        await db.execute(select(JobSkill).where(JobSkill.job_id == job_id))
+        Note: JobSkill model removed - skill storage now handled differently.
+        This method signature remains for compatibility but skills are returned
+        rather than stored in a separate table.
+        """
 
-        # Add new skills
-        for skill in skills:
-            # Map level to is_required and proficiency_level
-            level = skill.get("level", "preferred")
-            is_required = level == "required"
-
-            job_skill = JobSkill(
-                job_id=job_id,
-                skill_category=skill.get("category"),
-                skill_name=skill["name"],
-                proficiency_level=level,
-                is_required=is_required,
-                confidence_score=skill.get("confidence", 0.0),
-                extracted_context=skill.get("context") or skill.get("section"),
-            )
-            db.add(job_skill)
+        # Legacy method - skills no longer stored in separate JobSkill table
+        # Skills are now embedded directly in job metadata
+        logger.info(f"Skill storage for job {job_id} - using embedded metadata")
 
         await db.commit()
 
@@ -1149,16 +1120,9 @@ class JobAnalysisService:
         salary_result = await db.execute(salary_query)
         salaries = [s for s in salary_result.scalars().all() if s is not None]
 
-        # Get common skills from job_skills
-        skills_query = (
-            select(JobSkill.skill_name, func.count(JobSkill.skill_name).label("count"))
-            .where(JobSkill.job_id.in_(job_ids))
-            .group_by(JobSkill.skill_name)
-            .order_by(func.count(JobSkill.skill_name).desc())
-            .limit(10)
-        )
-        skills_result = await db.execute(skills_query)
-        common_skills = [row[0] for row in skills_result.all()]
+        # Note: JobSkill table removed - skills now in job metadata
+        # Common skills would need to be extracted from job metadata
+        common_skills: List[str] = []  # Placeholder for legacy compatibility
 
         # Calculate statistics
         statistics = {

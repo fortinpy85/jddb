@@ -14,7 +14,7 @@ export default defineConfig({
     ["junit", { outputFile: "test-results/results.xml" }],
   ],
   use: {
-    baseURL: "http://localhost:3006",
+    baseURL: "http://localhost:3007",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     video: "retain-on-failure",

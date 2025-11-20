@@ -13,85 +13,103 @@ Access Control & Permissions:
 """
 
 import logging
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from ...database.connection import get_async_session
-from ...database.models import TranslationProject
 from ...services.translation_memory_service import TranslationMemoryService
+
+
+async def get_translation_memory_service() -> TranslationMemoryService:
+    return TranslationMemoryService()
+
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/translation-memory", tags=["translation-memory"])
 
 
-# Pydantic Models
+class ProjectDetail(BaseModel):
+    id: int
+    name: str
+    description: Optional[str]
+    source_language: str
+    target_language: str
+    project_type: str
+    status: str
+    created_at: str
+    updated_at: Optional[str]
+
+
 class CreateProjectRequest(BaseModel):
-    name: str = Field(..., description="Project name", max_length=255)
-    description: Optional[str] = Field(None, description="Project description")
-    source_language: str = Field(
-        ..., description="Source language code (e.g., 'en')", max_length=5
-    )
-    target_language: str = Field(
-        ..., description="Target language code (e.g., 'fr')", max_length=5
-    )
-    project_type: str = Field("job_descriptions", description="Type of project")
+    name: str
+    description: Optional[str] = None
+    source_language: str
+    target_language: str
+    project_type: str
+
+
+class CreateProjectResponse(BaseModel):
+    success: bool
+    message: str
+    project: ProjectDetail
 
 
 class AddTranslationRequest(BaseModel):
-    source_text: str = Field(..., description="Source text to translate")
-    target_text: str = Field(..., description="Target translation")
-    source_language: str = Field(..., description="Source language code", max_length=5)
-    target_language: str = Field(..., description="Target language code", max_length=5)
-    domain: Optional[str] = Field(None, description="Domain category", max_length=50)
-    subdomain: Optional[str] = Field(
-        None, description="Subdomain category", max_length=50
-    )
-    quality_score: Optional[float] = Field(
-        None, description="Quality score (0-1)", ge=0, le=1
-    )
-    confidence_score: Optional[float] = Field(
-        None, description="Confidence score (0-1)", ge=0, le=1
-    )
-    metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
+    source_text: str
+    target_text: str
+    source_language: str
+    target_language: str
+    domain: Optional[str] = None
+    subdomain: Optional[str] = None
+    quality_score: Optional[float] = None
+    confidence_score: Optional[float] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class AddTranslationResponse(BaseModel):
+    success: bool
+    message: str
+    translation: Dict[str, Any]
 
 
 class TranslationSuggestionRequest(BaseModel):
-    source_text: str = Field(..., description="Text to find suggestions for")
-    source_language: str = Field(..., description="Source language code", max_length=5)
-    target_language: str = Field(..., description="Target language code", max_length=5)
-    project_id: Optional[int] = Field(None, description="Limit to specific project")
-    context: Optional[str] = Field(None, description="Additional context")
-
-
-class UpdateUsageRequest(BaseModel):
-    used_translation: bool = Field(True, description="Whether the translation was used")
-    user_feedback: Optional[Dict[str, Any]] = Field(None, description="User feedback")
+    source_text: str
+    source_language: str
+    target_language: str
+    project_id: Optional[int] = None
+    context: Optional[str] = None
 
 
 class UpdateTranslationRequest(BaseModel):
-    target_text: str = Field(..., description="Updated target translation text")
-    quality_score: Optional[float] = Field(
-        None, description="Updated quality score (0-1)", ge=0, le=1
-    )
-    confidence_score: Optional[float] = Field(
-        None, description="Updated confidence score (0-1)", ge=0, le=1
-    )
-    feedback: Optional[str] = Field(None, description="User feedback about the update")
+    target_text: Optional[str] = None
+    quality_score: Optional[float] = None
+    confidence_score: Optional[float] = None
+    feedback: Optional[str] = None
 
 
-# Initialize service
-tm_service = TranslationMemoryService()
+class UpdateTranslationResponse(BaseModel):
+    success: bool
+    message: str
+    translation: Dict[str, Any]
 
 
-@router.post("/projects", response_model=Dict[str, Any])
+class UpdateUsageRequest(BaseModel):
+    used_translation: bool
+    user_feedback: Optional[Dict[str, Any]] = None
+
+
+class UpdateTranslationUsageResponse(BaseModel):
+    success: bool
+    message: str
+
+
+@router.post("/projects", response_model=CreateProjectResponse)
 async def create_project(
-    request: CreateProjectRequest, db: AsyncSession = Depends(get_async_session)
+    request: CreateProjectRequest,
+    tm_service: TranslationMemoryService = Depends(get_translation_memory_service),
 ):
     """Create a new translation project."""
     try:
@@ -101,7 +119,6 @@ async def create_project(
             source_language=request.source_language,
             target_language=request.target_language,
             project_type=request.project_type,
-            db=db,
         )
 
         return {
@@ -119,6 +136,8 @@ async def create_project(
             },
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error creating translation project: {e}")
         raise HTTPException(
@@ -126,33 +145,26 @@ async def create_project(
         )
 
 
-@router.get("/projects", response_model=Dict[str, Any])
+class ListProjectsResponse(BaseModel):
+    success: bool
+    total: int
+    skip: int
+    limit: int
+    projects: List[ProjectDetail]
+
+
+@router.get("/projects", response_model=ListProjectsResponse)
 async def list_projects(
     skip: int = Query(0, ge=0, description="Number of records to skip"),
     limit: int = Query(20, ge=1, le=100, description="Number of records to return"),
     status: Optional[str] = Query(None, description="Filter by status"),
-    db: AsyncSession = Depends(get_async_session),
+    tm_service: TranslationMemoryService = Depends(get_translation_memory_service),
 ):
     """List translation projects with pagination."""
     try:
-        # Count total projects
-        count_query = select(func.count(TranslationProject.id))
-        if status:
-            count_query = count_query.where(TranslationProject.status == status)
-
-        count_result = await db.execute(count_query)
-        total = count_result.scalar_one()
-
-        # Get projects with pagination
-        query = select(TranslationProject).order_by(
-            TranslationProject.created_at.desc()
+        total, projects = await tm_service.list_projects(
+            skip=skip, limit=limit, status=status
         )
-        if status:
-            query = query.where(TranslationProject.status == status)
-        query = query.offset(skip).limit(limit)
-
-        result = await db.execute(query)
-        projects = result.scalars().all()
 
         return {
             "success": True,
@@ -175,6 +187,8 @@ async def list_projects(
             ],
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error listing translation projects: {e}")
         raise HTTPException(
@@ -182,11 +196,30 @@ async def list_projects(
         )
 
 
-@router.post("/projects/{project_id}/translations", response_model=Dict[str, Any])
+class TranslationDetail(BaseModel):
+    id: int
+    source_text: str
+    target_text: str
+    source_language: str
+    target_language: str
+    domain: Optional[str]
+    subdomain: Optional[str]
+    quality_score: Optional[float]
+    confidence_score: Optional[float]
+    usage_count: int
+    created_at: str
+
+
+# Removed duplicate AddTranslationResponse - defined at line 72
+
+
+@router.post(
+    "/projects/{project_id}/translations", response_model=AddTranslationResponse
+)
 async def add_translation(
     request: AddTranslationRequest,
     project_id: int = Path(..., description="Project ID"),
-    db: AsyncSession = Depends(get_async_session),
+    tm_service: TranslationMemoryService = Depends(get_translation_memory_service),
 ):
     """Add a new translation to the memory."""
     try:
@@ -201,7 +234,6 @@ async def add_translation(
             quality_score=request.quality_score,
             confidence_score=request.confidence_score,
             metadata=request.metadata,
-            db=db,
         )
 
         return {
@@ -230,6 +262,8 @@ async def add_translation(
             },
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error adding translation: {e}")
         raise HTTPException(
@@ -237,9 +271,18 @@ async def add_translation(
         )
 
 
-@router.post("/suggestions", response_model=Dict[str, Any])
+class TranslationSuggestionResponse(BaseModel):
+    success: bool
+    query: Dict[str, Any]
+    suggestions: List[Dict[str, Any]]
+    count: int
+    warning: Optional[str] = None
+
+
+@router.post("/suggestions", response_model=TranslationSuggestionResponse)
 async def get_translation_suggestions(
-    request: TranslationSuggestionRequest, db: AsyncSession = Depends(get_async_session)
+    request: TranslationSuggestionRequest,
+    tm_service: TranslationMemoryService = Depends(get_translation_memory_service),
 ):
     """Get translation suggestions based on similarity search."""
     try:
@@ -249,7 +292,6 @@ async def get_translation_suggestions(
             target_language=request.target_language,
             project_id=request.project_id,
             domain=request.context,
-            db=db,
         )
 
         return {
@@ -264,6 +306,8 @@ async def get_translation_suggestions(
             "count": len(suggestions),
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         # Handle case where translation memory table doesn't exist or has schema issues
         if "does not exist" in str(e) or "column" in str(e).lower():
@@ -290,7 +334,14 @@ async def get_translation_suggestions(
             )
 
 
-@router.post("/search", response_model=Dict[str, Any])
+class SearchSimilarTranslationsResponse(BaseModel):
+    success: bool
+    query: Dict[str, Any]
+    results: List[Dict[str, Any]]
+    count: int
+
+
+@router.post("/search", response_model=SearchSimilarTranslationsResponse)
 async def search_similar_translations(
     query_text: str = Query(..., description="Text to search for"),
     source_language: str = Query(..., description="Source language code"),
@@ -303,7 +354,7 @@ async def search_similar_translations(
         0.7, ge=0, le=1, description="Minimum similarity score"
     ),
     limit: int = Query(10, ge=1, le=50, description="Maximum number of results"),
-    db: AsyncSession = Depends(get_async_session),
+    tm_service: TranslationMemoryService = Depends(get_translation_memory_service),
 ):
     """Search for similar translations using vector similarity."""
     try:
@@ -315,7 +366,6 @@ async def search_similar_translations(
             domain=domain,
             similarity_threshold=similarity_threshold,
             limit=limit,
-            db=db,
         )
 
         return {
@@ -332,6 +382,8 @@ async def search_similar_translations(
             "count": len(results),
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error searching similar translations: {e}")
         raise HTTPException(
@@ -339,52 +391,38 @@ async def search_similar_translations(
         )
 
 
-@router.put("/translations/{tm_id}", response_model=Dict[str, Any])
+class UpdatedTranslationDetail(BaseModel):
+    id: int
+    source_text: str
+    target_text: str
+    quality_score: Optional[float]
+    confidence_score: Optional[float]
+    updated_at: str
+
+
+# Removed duplicate UpdateTranslationResponse - defined at line 93
+
+
+@router.put("/translations/{tm_id}", response_model=UpdateTranslationResponse)
 async def update_translation(
     request: UpdateTranslationRequest,
     tm_id: int = Path(..., description="Translation memory ID"),
-    db: AsyncSession = Depends(get_async_session),
+    tm_service: TranslationMemoryService = Depends(get_translation_memory_service),
 ):
     """Update a translation memory entry."""
     try:
-        # Get the translation to update
-        from sqlalchemy import select
-        from ...database.models import TranslationMemory
+        updated_translation = await tm_service.update_translation(
+            tm_id=tm_id,
+            target_text=request.target_text,
+            quality_score=request.quality_score,
+            confidence_score=request.confidence_score,
+            feedback=request.feedback,
+        )
 
-        query = select(TranslationMemory).where(TranslationMemory.id == tm_id)
-        result = await db.execute(query)
-        translation = result.scalar_one_or_none()
-
-        if not translation:
+        if not updated_translation:
             raise HTTPException(
                 status_code=404, detail=f"Translation {tm_id} not found"
             )
-
-        # Update target text
-        translation.target_text = request.target_text  # type: ignore[assignment]
-        translation.updated_at = datetime.utcnow()  # type: ignore[assignment]
-
-        # Update quality and confidence scores if provided
-        if request.quality_score is not None:
-            translation.quality_score = request.quality_score  # type: ignore[assignment]
-        if request.confidence_score is not None:
-            translation.confidence_score = request.confidence_score  # type: ignore[assignment]
-
-        # Add feedback to metadata if provided
-        if request.feedback:
-            if translation.translation_metadata is None:
-                translation.translation_metadata = {}
-            if "updates" not in translation.translation_metadata:
-                translation.translation_metadata["updates"] = []
-            translation.translation_metadata["updates"].append(
-                {
-                    "feedback": request.feedback,
-                    "timestamp": datetime.utcnow().isoformat(),
-                }
-            )
-
-        await db.commit()
-        await db.refresh(translation)
 
         logger.info(f"Updated translation memory entry ID: {tm_id}")
 
@@ -392,19 +430,21 @@ async def update_translation(
             "success": True,
             "message": "Translation updated successfully",
             "translation": {
-                "id": translation.id,
-                "source_text": translation.source_text,
-                "target_text": translation.target_text,
-                "quality_score": float(translation.quality_score)  # type: ignore[arg-type]
-                if translation.quality_score
+                "id": updated_translation.id,
+                "source_text": updated_translation.source_text,
+                "target_text": updated_translation.target_text,
+                "quality_score": float(updated_translation.quality_score)  # type: ignore[arg-type]
+                if updated_translation.quality_score
                 else None,
-                "confidence_score": float(translation.confidence_score)  # type: ignore[arg-type]
-                if translation.confidence_score
+                "confidence_score": float(updated_translation.confidence_score)  # type: ignore[arg-type]
+                if updated_translation.confidence_score
                 else None,
-                "updated_at": translation.updated_at.isoformat(),
+                "updated_at": updated_translation.updated_at.isoformat(),
             },
         }
 
+    except HTTPException:
+        raise
     except HTTPException:
         raise
     except Exception as e:
@@ -414,11 +454,16 @@ async def update_translation(
         )
 
 
-@router.put("/translations/{tm_id}/usage", response_model=Dict[str, Any])
+# Removed duplicate UpdateTranslationUsageResponse - defined at line 104
+
+
+@router.put(
+    "/translations/{tm_id}/usage", response_model=UpdateTranslationUsageResponse
+)
 async def update_translation_usage(
     request: UpdateUsageRequest,
     tm_id: int = Path(..., description="Translation memory ID"),
-    db: AsyncSession = Depends(get_async_session),
+    tm_service: TranslationMemoryService = Depends(get_translation_memory_service),
 ):
     """Update usage statistics for a translation memory entry."""
     try:
@@ -432,7 +477,6 @@ async def update_translation_usage(
             tm_id=tm_id,
             used_translation=request.used_translation,
             user_feedback=feedback_str,
-            db=db,
         )
 
         return {
@@ -443,6 +487,8 @@ async def update_translation_usage(
 
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error updating translation usage: {e}")
         raise HTTPException(
@@ -450,19 +496,28 @@ async def update_translation_usage(
         )
 
 
-@router.get("/projects/{project_id}/statistics", response_model=Dict[str, Any])
+class ProjectStatisticsResponse(BaseModel):
+    success: bool
+    statistics: Dict[str, Any]
+
+
+@router.get(
+    "/projects/{project_id}/statistics", response_model=ProjectStatisticsResponse
+)
 async def get_project_statistics(
     project_id: int = Path(..., description="Project ID"),
-    db: AsyncSession = Depends(get_async_session),
+    tm_service: TranslationMemoryService = Depends(get_translation_memory_service),
 ):
     """Get statistics for a translation project."""
     try:
-        stats = await tm_service.get_project_statistics(project_id=project_id, db=db)
+        stats = await tm_service.get_project_statistics(project_id=project_id)
 
         return {"success": True, "statistics": stats}
 
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error getting project statistics: {e}")
         raise HTTPException(
@@ -470,7 +525,15 @@ async def get_project_statistics(
         )
 
 
-@router.get("/health", response_model=Dict[str, Any])
+class HealthCheckResponse(BaseModel):
+    success: bool
+    service: str
+    status: str
+    timestamp: str
+    features: List[str]
+
+
+@router.get("/health", response_model=HealthCheckResponse)
 async def health_check():
     """Health check endpoint for translation memory service."""
     return {

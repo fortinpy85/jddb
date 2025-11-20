@@ -1,17 +1,19 @@
 # Standard library imports
+import os
+import uvicorn
 from contextlib import asynccontextmanager
 
 # Third-party imports
-import uvicorn
-from fastapi import Depends, FastAPI, HTTPException
+
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy.ext.asyncio import AsyncSession
 
 # Local imports
+from . import metadata
 from ..config import settings
-from ..database.connection import configure_mappers, get_async_session
+from ..database.connection import configure_mappers
 from ..middleware.analytics_middleware import AnalyticsMiddleware
 from ..utils.logging import configure_logging, get_logger
 from .endpoints import (
@@ -50,15 +52,39 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI):
     """Manage application lifespan events."""
     # Startup
-    logger.info(
-        "Starting JDDB - Government Job Description Database API",
-        version="1.0.0",
-        debug=settings.debug,
-    )
+    logger.info("Starting JDDB - Government Job Description Database API")
 
     # Ensure SQLAlchemy mappers are configured
     configure_mappers()
     logger.info("Database mappers configured successfully")
+
+    # Database health check
+    try:
+        from ..database.connection import async_engine
+        from sqlalchemy import text
+
+        async with async_engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        logger.info("✓ Database connection verified")
+    except Exception as e:
+        logger.error("✗ Database connection failed!")
+        logger.error(f"Error: {e}")
+        logger.error("\n" + "=" * 70)
+        logger.error("DATABASE SETUP REQUIRED")
+        logger.error("=" * 70)
+        logger.error("Run the database setup script:")
+        logger.error("  cd backend && poetry run python scripts/setup_database.py")
+        logger.error("\nOr manually:")
+        logger.error("  1. Ensure PostgreSQL is running")
+        logger.error(
+            f"  2. Create database user: {settings.database_sync_url.split('@')[0].split(':')[1]}"
+        )
+        logger.error("  3. Run: cd backend && poetry run python scripts/init_db.py")
+        logger.error("=" * 70 + "\n")
+        # Don't exit - allow server to start for better error visibility
+        logger.warning(
+            "Server will start but API calls will fail until database is configured"
+        )
 
     yield
 
@@ -68,204 +94,114 @@ async def lifespan(app: FastAPI):
 
 # Create FastAPI app
 app = FastAPI(
-    title="JDDB - Government Job Description Database",
-    description="""
-    ## Government Job Description Management System
-
-    A comprehensive API for processing, managing, and searching government job description files.
-    Built for the Government of Canada to modernize job description workflows.
-
-    ### Key Features
-    - **File Processing**: Support for .txt, .doc, .docx, and .pdf formats
-    - **Semantic Search**: AI-powered search with pgvector and OpenAI embeddings
-    - **Bilingual Support**: Full English/French language support
-    - **Content Analysis**: Automated parsing of job sections and metadata
-    - **Quality Assurance**: Built-in validation and quality checks
-    - **Analytics**: Comprehensive usage tracking and analytics
-
-    ### API Documentation
-    - **Interactive Docs**: Available at `/api/docs`
-    - **OpenAPI Schema**: Available at `/api/openapi.json`
-    - **Health Check**: Available at `/health`
-
-    ### Authentication
-    Currently operating in development mode. Production deployment will include
-    appropriate government authentication mechanisms.
-
-    ### Support
-    For issues and support, visit: https://github.com/fortinpy85/jddb/issues
-    """,
-    version="1.0.0",
+    title=metadata.API_TITLE,
+    description=metadata.API_DESCRIPTION,
+    version=metadata.API_VERSION,
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
     lifespan=lifespan,
-    contact={
-        "name": "JDDB Development Team",
-        "url": "https://github.com/fortinpy85/jddb",
-        "email": "support@jddb.gov.ca",
-    },
-    license_info={
-        "name": "MIT License",
-        "url": "https://github.com/fortinpy85/jddb/blob/main/LICENSE",
-    },
-    servers=[
-        {"url": "http://localhost:8000", "description": "Development server"},
-        {
-            "url": "https://api.jddb.gov.ca",
-            "description": "Production server (placeholder)",
-        },
-    ],
+    contact=metadata.API_CONTACT,
+    license_info=metadata.API_LICENSE_INFO,
+    servers=metadata.API_SERVERS,
 )
 
-# Configure CORS based on environment
-# Development: Allow all origins for easier local development
-# Production: Restrict to specific trusted origins only
+# Configure CORS
 if settings.is_development:
-    logger.warning(
-        "⚠️  CORS configured for DEVELOPMENT mode - allowing specific local origins"
-    )
-    cors_origins = [
-        "http://localhost:3000",  # Default React dev server
-        "http://localhost:5173",  # Default Vite dev server
-        "http://localhost:3001",  # Common alternative
-        "http://localhost:3006",  # Vite dev server port
-        "http://localhost:3007",  # Vite dev server port (auto-increment)
-        "http://localhost:3008",  # Vite dev server port (auto-increment)
+    allow_origins = [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://localhost:3001",
+        "http://localhost:3006",
+        "http://localhost:3007",
+        "http://localhost:3008",
     ]
-    cors_credentials = True
+    allow_credentials = True
+    allow_methods = ["*"]
+    allow_headers = ["*"]
+    expose_headers = ["*"]
 else:
-    # PRODUCTION: Restrict to specific trusted origins
-    # Set CORS_ALLOWED_ORIGINS environment variable with comma-separated list
-    # Example: CORS_ALLOWED_ORIGINS=https://app.example.com,https://admin.example.com
-    cors_origins = [
+    allow_origins = [
         origin.strip()
         for origin in settings.cors_allowed_origins.split(",")
         if origin.strip()
     ]
-    cors_credentials = settings.cors_allow_credentials
+    allow_credentials = settings.cors_allow_credentials
+    allow_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]
+    allow_headers = ["Accept", "Content-Type", "X-API-Key", "X-Session-ID"]
+    expose_headers = ["Content-Type", "X-API-Key", "X-Session-ID"]
 
-    if not cors_origins or cors_origins == [""]:
-        logger.error(
-            "🚨 PRODUCTION mode requires CORS_ALLOWED_ORIGINS environment variable!"
-        )
-        logger.error("   Set CORS_ALLOWED_ORIGINS=https://your-frontend-domain.com")
-        raise RuntimeError("CORS origins not configured for production environment")
-
-if settings.is_development:
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=cors_origins,
-        allow_credentials=cors_credentials,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["*"],
-        expose_headers=["*"],
-    )
-else:
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=cors_origins,
-        allow_credentials=cors_credentials,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["Accept", "Content-Type", "X-API-Key", "X-Session-ID"],
-        expose_headers=["Content-Type", "X-API-Key", "X-Session-ID"],
-    )
-
-# Add analytics middleware
+# Add analytics middleware FIRST (middleware are applied in reverse order)
 app.add_middleware(AnalyticsMiddleware, track_all_requests=True)
 
+# Add CORS middleware LAST (so it's applied first in the chain)
+# Enhanced for WebKit/Safari compatibility with preflight caching
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allow_origins,
+    allow_credentials=allow_credentials,
+    allow_methods=allow_methods,
+    allow_headers=allow_headers,
+    expose_headers=expose_headers,
+    max_age=600,  # Cache preflight requests for 10 minutes (helps WebKit)
+)
+
 # Include API routers
-app.include_router(ingestion.router, prefix="/api/ingestion", tags=["ingestion"])
-app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
-app.include_router(search.router, prefix="/api/search", tags=["search"])
-app.include_router(tasks.router, prefix="/api/tasks", tags=["tasks"])
-app.include_router(analysis.router, prefix="/api/analysis", tags=["analysis"])
-app.include_router(quality.router, prefix="/api/quality", tags=["quality"])
-app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"])
-app.include_router(performance.router, prefix="/api/performance", tags=["performance"])
-app.include_router(
-    saved_searches.router, prefix="/api/saved-searches", tags=["saved-searches"]
-)
-app.include_router(preferences.router, prefix="/api", tags=["preferences"])
-# search_analytics consolidated into analytics.py - routes now under /api/analytics/search/
-app.include_router(rate_limits.router, prefix="/api/rate-limits", tags=["rate-limits"])
-app.include_router(health.router, prefix="/api/health", tags=["health"])
-app.include_router(websocket.router, prefix="/api", tags=["websocket"])
-app.include_router(auth.router, prefix="/api", tags=["authentication"])
-app.include_router(phase2_monitoring.router, prefix="/api", tags=["phase2-monitoring"])
-app.include_router(
-    translation_memory.router, prefix="/api", tags=["translation-memory"]
-)
-app.include_router(ai_suggestions.router, prefix="/api", tags=["ai-suggestions"])
-app.include_router(
-    content_generation.router, prefix="/api", tags=["content-generation"]
-)
-app.include_router(templates.router, prefix="/api", tags=["templates"])
-app.include_router(
-    bilingual_documents.router, prefix="/api", tags=["bilingual-documents"]
-)
-app.include_router(
-    translation_quality.router, prefix="/api", tags=["translation-quality"]
-)
-app.include_router(rlhf.router, prefix="/api", tags=["rlhf"])
+routers = [
+    (ingestion.router, "/api/ingestion", ["ingestion"]),
+    (jobs.router, "/api/jobs", ["jobs"]),
+    (search.router, "/api/search", ["search"]),
+    (tasks.router, "/api/tasks", ["tasks"]),
+    (analysis.router, "/api/analysis", ["analysis"]),
+    (quality.router, "/api/quality", ["quality"]),
+    (analytics.router, "/api/analytics", ["analytics"]),
+    (performance.router, "/api/performance", ["performance"]),
+    (saved_searches.router, "/api/saved-searches", ["saved-searches"]),
+    (preferences.router, "/api", ["preferences"]),
+    (rate_limits.router, "/api/rate-limits", ["rate-limits"]),
+    (health.router, "/api/health", ["health"]),
+    (websocket.router, "/api", ["websocket"]),
+    (auth.router, "/api", ["authentication"]),
+    (phase2_monitoring.router, "/api", ["phase2-monitoring"]),
+    (translation_memory.router, "/api", ["translation-memory"]),
+    (ai_suggestions.router, "/api", ["ai-suggestions"]),
+    (content_generation.router, "/api", ["content-generation"]),
+    (templates.router, "/api", ["templates"]),
+    (bilingual_documents.router, "/api", ["bilingual-documents"]),
+    (translation_quality.router, "/api", ["translation-quality"]),
+    (rlhf.router, "/api", ["rlhf"]),
+]
+
+for router, prefix, tags in routers:
+    app.include_router(router, prefix=prefix, tags=tags)
 
 # Include v1 versioned API (for future-proofing)
 # Note: /api routes above are maintained for backward compatibility
 # New clients should use /api/v1 endpoints
 app.include_router(v1_router, prefix="/api")
 
-# Mount static files for serving the frontend
-import os  # noqa: E402
 
-static_dir = os.path.join(
-    os.path.dirname(
+def mount_static_files(app: FastAPI):
+    """Mount static files for serving the frontend in production."""
+
+    static_dir = os.path.join(
         os.path.dirname(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        )
-    ),
-    "dist",
-)
-if settings.is_production and os.path.exists(static_dir):
-    app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
-    logger.info(f"Serving frontend from {static_dir}")
-elif settings.is_production:
-    logger.warning(f"Frontend build directory not found: {static_dir}")
+            os.path.dirname(
+                os.path.dirname(
+                    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                )
+            )
+        ),
+        "dist",
+    )
+    if settings.is_production and os.path.exists(static_dir):
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
+        logger.info(f"Serving frontend from {static_dir}")
+    elif settings.is_production:
+        logger.warning(f"Frontend build directory not found: {static_dir}")
 
 
-@app.get("/status")
-async def status_endpoint():
-    """Status endpoint with basic API information."""
-    return {
-        "name": "JDDB - Government Job Description Database",
-        "version": "1.0.0",
-        "description": "Government of Canada Job Description Management System",
-        "docs_url": "/api/docs",
-        "openapi_url": "/api/openapi.json",
-        "health_url": "/health",
-        "repository": "https://github.com/fortinpy85/jddb",
-        "features": [
-            "File Processing (.txt, .doc, .docx, .pdf)",
-            "Semantic Search with AI",
-            "Bilingual Support (EN/FR)",
-            "Content Analysis & Parsing",
-            "Quality Assurance",
-            "Analytics & Monitoring",
-        ],
-    }
-
-
-@app.get("/health")
-async def health_check(db: AsyncSession = Depends(get_async_session)):
-    """Health check endpoint."""
-    try:
-        # Test database connection
-        from sqlalchemy import text
-
-        await db.execute(text("SELECT 1"))
-
-        return {"status": "healthy", "database": "connected", "version": "1.0.0"}
-    except Exception as e:
-        logger.error("Health check failed", error=str(e))
-        raise HTTPException(status_code=503, detail="Service unavailable")
+# Mount static files
+mount_static_files(app)
 
 
 @app.exception_handler(Exception)
@@ -287,14 +223,11 @@ async def global_exception_handler(request, exc):
     )
 
 
-def create_app() -> FastAPI:
-    """Factory function to create the FastAPI app."""
-    return app
-
-
 if __name__ == "__main__":
+    import uvicorn
+
     uvicorn.run(
-        "jd_ingestion.api.main:app",
+        app,
         host=settings.api_host,
         port=settings.api_port,
         reload=settings.debug,

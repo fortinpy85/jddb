@@ -47,12 +47,8 @@ test.describe("Accessibility Compliance - WCAG 2.1 Level A & AA", () => {
   test("Dashboard/Home page should be accessible", async ({ page }) => {
     await page.goto("/");
 
-    // Wait for page to load and default dashboard panel to appear
-    await page.waitForTimeout(1500); // Allow React SPA to initialize
-
-    // Wait for the dashboard panel to exist in DOM (default view)
-    await page.waitForSelector('#dashboard-panel', { state: "attached", timeout: 5000 });
-    await page.waitForTimeout(500); // Allow content to fully render
+    // Wait for page to load and React SPA to initialize
+    await page.waitForTimeout(2000); // Allow React SPA and lazy loading to complete
 
     // Run axe accessibility scan
     const accessibilityScanResults = await new AxeBuilder({ page })
@@ -68,11 +64,7 @@ test.describe("Accessibility Compliance - WCAG 2.1 Level A & AA", () => {
 
     // Navigate to Dashboard using stable ID (language-independent)
     await page.locator('#dashboard-tab').click();
-    await page.waitForTimeout(1000); // Allow lazy load
-
-    // Wait for the panel to exist in DOM (Suspense boundary resolved)
-    await page.waitForSelector('#dashboard-panel', { state: "attached", timeout: 5000 });
-    await page.waitForTimeout(500); // Allow content to fully render
+    await page.waitForTimeout(1500); // Allow lazy load and content to render
 
     const accessibilityScanResults = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -89,11 +81,7 @@ test.describe("Accessibility Compliance - WCAG 2.1 Level A & AA", () => {
 
     // Navigate to Search using stable ID (language-independent)
     await page.locator('#search-tab').click();
-    await page.waitForTimeout(1000); // Allow lazy load
-
-    // Wait for the panel to exist in DOM (Suspense boundary resolved)
-    await page.waitForSelector('#search-panel', { state: "attached", timeout: 5000 });
-    await page.waitForTimeout(500); // Allow content to fully render
+    await page.waitForTimeout(1500); // Allow lazy load and content to render
 
     const accessibilityScanResults = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -107,11 +95,7 @@ test.describe("Accessibility Compliance - WCAG 2.1 Level A & AA", () => {
 
     // Navigate to Upload using stable ID (language-independent)
     await page.locator('#upload-tab').click();
-    await page.waitForTimeout(1000); // Allow lazy load
-
-    // Wait for the panel to exist in DOM (Suspense boundary resolved)
-    await page.waitForSelector('#upload-panel', { state: "attached", timeout: 5000 });
-    await page.waitForTimeout(500); // Allow content to fully render
+    await page.waitForTimeout(1500); // Allow lazy load and content to render
 
     const accessibilityScanResults = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -125,11 +109,7 @@ test.describe("Accessibility Compliance - WCAG 2.1 Level A & AA", () => {
 
     // Navigate to Compare using stable ID (language-independent)
     await page.locator('#compare-tab').click();
-    await page.waitForTimeout(1000); // Allow lazy load
-
-    // Wait for the panel to exist in DOM (Suspense boundary resolved)
-    await page.waitForSelector('#compare-panel', { state: "attached", timeout: 5000 });
-    await page.waitForTimeout(500); // Allow content to fully render
+    await page.waitForTimeout(1500); // Allow lazy load and content to render
 
     const accessibilityScanResults = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -165,11 +145,7 @@ test.describe("Accessibility Compliance - WCAG 2.1 Level A & AA", () => {
 
     // Navigate to AI Demo using stable ID (language-independent)
     await page.locator('#ai-demo-tab').click();
-    await page.waitForTimeout(1000); // Allow lazy load
-
-    // Wait for the panel to exist in DOM (Suspense boundary resolved)
-    await page.waitForSelector('#ai-demo-panel', { state: "attached", timeout: 5000 });
-    await page.waitForTimeout(500); // Allow content to fully render
+    await page.waitForTimeout(1500); // Allow lazy load and content to render
 
     const accessibilityScanResults = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])

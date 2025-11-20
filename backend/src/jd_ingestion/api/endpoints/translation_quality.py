@@ -6,17 +6,19 @@ FastAPI endpoints for translation quality assessment and validation.
 
 import logging
 from typing import Dict, Any, List
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 
 from ...services.translation_quality_service import TranslationQualityService
 
+
+async def get_translation_quality_service() -> TranslationQualityService:
+    return TranslationQualityService()
+
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/translation-quality", tags=["translation-quality"])
-
-# Initialize service
-quality_service = TranslationQualityService()
 
 
 # Pydantic Models
@@ -42,8 +44,18 @@ class ConsistencyCheckRequest(BaseModel):
     segments: List[DocumentSegment] = Field(..., description="Document segments")
 
 
-@router.post("/assess", response_model=Dict[str, Any])
-async def assess_translation_quality(request: TranslationAssessmentRequest):
+class TranslationAssessmentResponse(BaseModel):
+    success: bool
+    assessment: Dict[str, Any]
+
+
+@router.post("/assess", response_model=TranslationAssessmentResponse)
+async def assess_translation_quality(
+    request: TranslationAssessmentRequest,
+    quality_service: TranslationQualityService = Depends(
+        get_translation_quality_service
+    ),
+):
     """
     Assess overall translation quality.
 
@@ -75,8 +87,18 @@ async def assess_translation_quality(request: TranslationAssessmentRequest):
         )
 
 
-@router.post("/validate", response_model=Dict[str, Any])
-async def validate_translation(request: TranslationValidationRequest):
+class TranslationValidationResponse(BaseModel):
+    success: bool
+    validation: Dict[str, Any]
+
+
+@router.post("/validate", response_model=TranslationValidationResponse)
+async def validate_translation(
+    request: TranslationValidationRequest,
+    quality_service: TranslationQualityService = Depends(
+        get_translation_quality_service
+    ),
+):
     """
     Validate a single translation segment.
 
@@ -103,8 +125,18 @@ async def validate_translation(request: TranslationValidationRequest):
         )
 
 
-@router.post("/consistency", response_model=Dict[str, Any])
-async def check_document_consistency(request: ConsistencyCheckRequest):
+class ConsistencyCheckResponse(BaseModel):
+    success: bool
+    consistency: Dict[str, Any]
+
+
+@router.post("/consistency", response_model=ConsistencyCheckResponse)
+async def check_document_consistency(
+    request: ConsistencyCheckRequest,
+    quality_service: TranslationQualityService = Depends(
+        get_translation_quality_service
+    ),
+):
     """
     Check consistency across all document segments.
 
@@ -131,8 +163,19 @@ async def check_document_consistency(request: ConsistencyCheckRequest):
         )
 
 
-@router.post("/suggestions", response_model=Dict[str, Any])
-async def get_improvement_suggestions(request: TranslationAssessmentRequest):
+class ImprovementSuggestionsResponse(BaseModel):
+    success: bool
+    suggestions: List[Dict[str, Any]]
+    count: int
+
+
+@router.post("/suggestions", response_model=ImprovementSuggestionsResponse)
+async def get_improvement_suggestions(
+    request: TranslationAssessmentRequest,
+    quality_service: TranslationQualityService = Depends(
+        get_translation_quality_service
+    ),
+):
     """
     Get suggestions for improving translation quality.
 
@@ -162,7 +205,11 @@ async def get_improvement_suggestions(request: TranslationAssessmentRequest):
 
 
 @router.get("/terminology", response_model=Dict[str, Any])
-async def get_terminology_glossary():
+async def get_terminology_glossary(
+    quality_service: TranslationQualityService = Depends(
+        get_translation_quality_service
+    ),
+):
     """
     Get standard government terminology glossary.
 

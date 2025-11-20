@@ -25,13 +25,19 @@ from ...database.models import (
 from ...auth.api_key import get_api_key
 
 # Statistics functions now available via analytics_service
-from ...services.analytics_service import analytics_service
+from ...services.analytics_service import AnalyticsService
 from ...utils.error_handler import handle_errors, retry_on_failure
 from ...utils.logging import get_logger
 from ...utils.caching import cache_result
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+
+# Dependency injection functions
+async def get_analytics_service() -> AnalyticsService:
+    """Dependency for analytics service."""
+    return AnalyticsService()
 
 
 # Request/Response Models
@@ -64,7 +70,35 @@ class JobUpdate(BaseModel):
         from_attributes = True
 
 
-@router.get("/")
+class JobListItem(BaseModel):
+    id: int
+    job_number: Optional[str]
+    title: Optional[str]
+    classification: Optional[str]
+    language: Optional[str]
+    processed_date: Optional[str]
+    file_path: Optional[str]
+    quality_score: float
+    created_at: Optional[str]
+    skills: List[Dict[str, Any]]
+
+
+class PaginationInfo(BaseModel):
+    skip: Optional[int] = None
+    limit: Optional[int] = None
+    total: int
+    has_more: bool
+    page: Optional[int] = None
+    size: Optional[int] = None
+    pages: Optional[int] = None
+
+
+class JobListResponse(BaseModel):
+    jobs: List[JobListItem]
+    pagination: PaginationInfo
+
+
+@router.get("/", response_model=JobListResponse)
 @retry_on_failure()
 async def list_jobs(
     skip: int = Query(0, ge=0, description="Number of records to skip"),
@@ -256,7 +290,229 @@ async def list_jobs(
     }
 
 
-@router.get("/status")
+class JobStatsResponse(BaseModel):
+    total_jobs: int
+    classification_distribution: Dict[str, int]
+    language_distribution: Dict[str, int]
+
+
+@router.get("/stats", response_model=JobStatsResponse)
+@handle_errors(
+    operation_name="get_job_statistics",
+    context={"endpoint": "/jobs/stats", "method": "GET"},
+)
+@retry_on_failure()
+async def get_job_statistics(
+    db: AsyncSession = Depends(get_async_session),
+    api_key: str = Security(get_api_key),
+):
+    """Get job statistics with distribution by classification and language."""
+    # Get total job count
+    total_jobs_query = select(func.count()).select_from(JobDescription)
+    total_jobs_result = await db.execute(total_jobs_query)
+    total_jobs = total_jobs_result.scalar_one()
+
+    # Get jobs by classification
+    classification_query = (
+        select(JobDescription.classification, func.count())
+        .where(JobDescription.classification.isnot(None))
+        .group_by(JobDescription.classification)
+    )
+    classification_result = await db.execute(classification_query)
+    classification_distribution = {
+        row[0]: row[1] for row in classification_result.fetchall()
+    }
+
+    # Get jobs by language
+    language_query = (
+        select(JobDescription.language, func.count())
+        .where(JobDescription.language.isnot(None))
+        .group_by(JobDescription.language)
+    )
+    language_result = await db.execute(language_query)
+    language_distribution = {row[0]: row[1] for row in language_result.fetchall()}
+
+    return {
+        "total_jobs": total_jobs,
+        "classification_distribution": classification_distribution,
+        "language_distribution": language_distribution,
+    }
+
+
+@router.get("/statistics", response_model=JobStatsResponse)
+@handle_errors(
+    operation_name="get_job_statistics_alias",
+    context={"endpoint": "/jobs/statistics", "method": "GET"},
+)
+@retry_on_failure()
+async def get_job_statistics_alias(
+    db: AsyncSession = Depends(get_async_session),
+    api_key: str = Security(get_api_key),
+):
+    """Alias endpoint for job statistics (compatibility with performance tests)."""
+    return await get_job_statistics(db=db, api_key=api_key)
+
+
+class JobSectionDetail(BaseModel):
+    """Job section detail for single job response."""
+
+    id: int
+    section_type: str
+    section_content: Optional[str]
+    section_order: Optional[int]
+
+
+class JobMetadataDetail(BaseModel):
+    """Job metadata detail for single job response."""
+
+    reports_to: Optional[str]
+    department: Optional[str]
+    fte_count: Optional[int]
+    salary_budget: Optional[float]
+    effective_date: Optional[str]
+    location: Optional[str]
+
+
+class JobDetailResponse(BaseModel):
+    """Single job description with full details."""
+
+    id: int
+    job_number: Optional[str]
+    title: Optional[str]
+    classification: Optional[str]
+    language: Optional[str]
+    file_path: Optional[str]
+    raw_content: Optional[str]
+    processed_date: Optional[str]
+    created_at: Optional[str]
+    updated_at: Optional[str]
+    quality_score: float
+    sections: List[JobSectionDetail]
+    metadata: Optional[JobMetadataDetail]
+    skills: List[Dict[str, Any]]
+
+
+@router.get("/{job_id}", response_model=JobDetailResponse)
+@retry_on_failure()
+async def get_job_by_id(
+    job_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    api_key: str = Security(get_api_key),
+):
+    """Get a single job description by ID with full details including sections and metadata."""
+    # Query job with eager loading
+    query = (
+        select(JobDescription)
+        .options(
+            selectinload(JobDescription.sections),
+            selectinload(JobDescription.job_metadata),
+            selectinload(JobDescription.quality_metrics),
+            selectinload(JobDescription.skills),
+        )
+        .where(JobDescription.id == job_id)
+    )
+
+    result = await db.execute(query)
+    job = result.scalar_one_or_none()
+
+    if not job:
+        raise HTTPException(
+            status_code=404, detail=f"Job description with ID {job_id} not found"
+        )
+
+    # Build sections list
+    sections = []
+    if job.sections:
+        sections = [
+            {
+                "id": section.id,
+                "section_type": section.section_type,
+                "section_content": section.section_content,
+                "section_order": section.section_order,
+            }
+            for section in sorted(
+                job.sections, key=lambda s: s.section_order if s.section_order else 999
+            )
+        ]
+
+    # Build metadata
+    metadata = None
+    if job.job_metadata:
+        metadata = {
+            "reports_to": job.job_metadata.reports_to,
+            "department": job.job_metadata.department,
+            "fte_count": job.job_metadata.fte_count,
+            "salary_budget": (
+                float(job.job_metadata.salary_budget)
+                if job.job_metadata.salary_budget
+                else None
+            ),
+            "effective_date": (
+                job.job_metadata.effective_date.isoformat()
+                if job.job_metadata.effective_date
+                else None
+            ),
+            "location": job.job_metadata.location,
+        }
+
+    # Build skills list with confidence scores
+    skills = []
+    if job.skills:
+        # Get confidence scores from association table
+        skills_query = select(
+            job_description_skills.c.skill_id,
+            job_description_skills.c.confidence,
+        ).where(job_description_skills.c.job_id == job.id)
+
+        skills_result = await db.execute(skills_query)
+        skill_confidence_map = {row[0]: row[1] for row in skills_result.fetchall()}
+
+        skills = [
+            {
+                "id": skill.id,
+                "lightcast_id": skill.lightcast_id,
+                "name": skill.name,
+                "skill_type": skill.skill_type,
+                "category": skill.category,
+                "confidence": skill_confidence_map.get(skill.id, 0.0),
+            }
+            for skill in job.skills
+        ]
+
+    # Calculate quality score
+    quality_score = 0.0
+    if job.quality_metrics and job.quality_metrics.content_completeness_score:
+        quality_score = float(job.quality_metrics.content_completeness_score)
+
+    return {
+        "id": job.id,
+        "job_number": job.job_number,
+        "title": job.title,
+        "classification": job.classification,
+        "language": job.language,
+        "file_path": job.file_path,
+        "raw_content": job.raw_content,
+        "processed_date": job.processed_date.isoformat()
+        if job.processed_date
+        else None,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "updated_at": job.updated_at.isoformat() if job.updated_at else None,
+        "quality_score": quality_score,
+        "sections": sections,
+        "metadata": metadata,
+        "skills": skills,
+    }
+
+
+class ProcessingStatusResponse(BaseModel):
+    total_jobs: int
+    by_classification: Dict[str, int]
+    by_language: Dict[str, int]
+    processing_status: Dict[str, int]
+    last_updated: Optional[str]
+
+
+@router.get("/status", response_model=ProcessingStatusResponse)
 @cache_result(ttl=60, key_prefix="jobs_status")  # Cache for 60 seconds
 @handle_errors(
     operation_name="get_processing_status",
@@ -264,30 +520,21 @@ async def list_jobs(
 )
 @retry_on_failure()
 async def get_processing_status(
-    db: AsyncSession = Depends(get_async_session), api_key: str = Security(get_api_key)
+    analytics_service: AnalyticsService = Depends(get_analytics_service),
+    api_key: str = Security(get_api_key),
 ):
     """Get current processing status of all jobs. Cached for 60 seconds."""
     # Get total job count
-    total_result = await db.execute(select(func.count()).select_from(JobDescription))
-    total_jobs = total_result.scalar_one()
+    total_jobs = await analytics_service.get_total_jobs()
 
     # Get jobs by classification
-    classification_result = await db.execute(
-        select(JobDescription.classification, func.count()).group_by(
-            JobDescription.classification
-        )
-    )
-    by_classification = {row[0]: row[1] for row in classification_result.fetchall()}
+    by_classification = await analytics_service.get_classification_distribution()
 
     # Get jobs by language
-    language_result = await db.execute(
-        select(JobDescription.language, func.count()).group_by(JobDescription.language)
-    )
-    by_language = {row[0]: row[1] for row in language_result.fetchall()}
+    by_language = await analytics_service.get_language_distribution()
 
     # Get last updated time
-    last_updated_result = await db.execute(select(func.max(JobDescription.updated_at)))
-    last_updated = last_updated_result.scalar_one_or_none()
+    last_updated = await analytics_service.get_last_updated_job_time()
 
     return {
         "total_jobs": total_jobs,
@@ -304,70 +551,6 @@ async def get_processing_status(
     }
 
 
-@router.get("/stats")
-@cache_result(ttl=120, key_prefix="jobs_stats")  # Cache for 2 minutes
-@handle_errors(
-    operation_name="get_job_stats", context={"endpoint": "/jobs/stats", "method": "GET"}
-)
-@retry_on_failure()
-async def get_job_stats(
-    db: AsyncSession = Depends(get_async_session), api_key: str = Security(get_api_key)
-):
-    """Get basic job statistics. Cached for 2 minutes."""
-    try:
-        # Total jobs count
-        total_jobs_result = await db.execute(select(func.count(JobDescription.id)))
-        total_jobs = total_jobs_result.scalar_one()
-
-        # Classification distribution
-        classification_result = await db.execute(
-            select(
-                JobDescription.classification, func.count(JobDescription.id)
-            ).group_by(JobDescription.classification)
-        )
-        classification_distribution = {
-            row[0]: row[1] for row in classification_result.fetchall()
-        }
-
-        # Language distribution
-        language_result = await db.execute(
-            select(JobDescription.language, func.count(JobDescription.id)).group_by(
-                JobDescription.language
-            )
-        )
-        language_distribution = {row[0]: row[1] for row in language_result.fetchall()}
-
-        return {
-            "total_jobs": total_jobs,
-            "classification_distribution": classification_distribution,
-            "language_distribution": language_distribution,
-        }
-
-    except SQLAlchemyError as e:
-        logger.error("Database error getting job statistics", error=str(e))
-        raise HTTPException(
-            status_code=500, detail="Database error retrieving statistics"
-        )
-    except Exception as e:
-        logger.error("Unexpected error getting job statistics", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to retrieve statistics")
-
-
-@router.get("/statistics")
-@cache_result(ttl=120, key_prefix="jobs_statistics")  # Cache for 2 minutes
-@handle_errors(
-    operation_name="get_job_statistics",
-    context={"endpoint": "/jobs/statistics", "method": "GET"},
-)
-@retry_on_failure()
-async def get_job_statistics(
-    db: AsyncSession = Depends(get_async_session), api_key: str = Security(get_api_key)
-):
-    """Get job statistics (alias for /stats endpoint). Cached for 2 minutes."""
-    # Reuse the same logic as get_job_stats
-    return await get_job_stats(db=db, api_key=api_key)
-
-
 @router.get("/stats/comprehensive")
 @handle_errors(
     operation_name="get_comprehensive_stats",
@@ -375,15 +558,16 @@ async def get_job_statistics(
 )
 @retry_on_failure()
 async def get_comprehensive_stats(
-    db: AsyncSession = Depends(get_async_session), api_key: str = Security(get_api_key)
+    analytics_service: AnalyticsService = Depends(get_analytics_service),
+    api_key: str = Security(get_api_key),
 ):
     """Get comprehensive ingestion and processing statistics."""
     try:
-        summary = await analytics_service.get_summary_stats(db)
-        quality_metrics = await analytics_service.get_quality_metrics(db)
-        ai_usage = await analytics_service.get_ai_usage_stats(db)
-        content_distribution = await analytics_service.get_content_distribution(db)
-        performance = await analytics_service.get_performance_stats(db)
+        summary = await analytics_service.get_summary_stats()
+        quality_metrics = await analytics_service.get_quality_metrics()
+        ai_usage = await analytics_service.get_ai_usage_stats()
+        content_distribution = await analytics_service.get_content_distribution()
+        performance = await analytics_service.get_performance_stats()
 
         return {
             "summary": summary,
@@ -408,110 +592,6 @@ async def get_comprehensive_stats(
         )
 
 
-async def _get_job_details(
-    job_id: int,
-    db: AsyncSession,
-    include_content: bool = False,
-    include_sections: bool = True,
-    include_metadata: bool = True,
-    include_skills: bool = True,
-) -> dict:
-    """Get detailed information about a specific job description."""
-    query = select(JobDescription).where(JobDescription.id == job_id)
-    if include_sections:
-        query = query.options(selectinload(JobDescription.sections))
-    if include_metadata:
-        query = query.options(selectinload(JobDescription.job_metadata))
-    if include_skills:
-        query = query.options(selectinload(JobDescription.skills))
-
-    result = await db.execute(query)
-    job = result.scalar_one_or_none()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job description not found")
-
-    response = {
-        "id": job.id,
-        "job_number": job.job_number,
-        "title": job.title,
-        "classification": job.classification,
-        "language": job.language,
-        "file_path": job.file_path,
-        "file_hash": job.file_hash,
-        "processed_date": (
-            job.processed_date.isoformat() if job.processed_date else None
-        ),
-        "created_at": job.created_at.isoformat() if job.created_at else None,
-        "updated_at": job.updated_at.isoformat() if job.updated_at else None,
-    }
-
-    if include_content:
-        response["raw_content"] = job.raw_content
-
-    if include_sections:
-        response["sections"] = [
-            {
-                "id": section.id,
-                "section_type": section.section_type,
-                "section_content": section.section_content,
-                "section_order": section.section_order,
-            }
-            for section in job.sections
-        ]
-
-    if include_metadata and job.job_metadata:
-        response["metadata"] = {
-            "reports_to": job.job_metadata.reports_to,
-            "department": job.job_metadata.department,
-            "location": job.job_metadata.location,
-            "fte_count": job.job_metadata.fte_count,
-            "salary_budget": (
-                float(job.job_metadata.salary_budget)
-                if job.job_metadata.salary_budget
-                else None
-            ),
-            "effective_date": (
-                job.job_metadata.effective_date.isoformat()
-                if job.job_metadata.effective_date
-                else None
-            ),
-        }
-    else:
-        response["metadata"] = None
-
-    if include_skills:
-        # Get skills with confidence scores from the association table
-        from sqlalchemy import select as sql_select
-        from ...database.models import job_description_skills
-
-        # Query to get skills with confidence scores
-        skills_query = sql_select(
-            job_description_skills.c.skill_id,
-            job_description_skills.c.confidence,
-        ).where(job_description_skills.c.job_id == job_id)
-
-        skills_result = await db.execute(skills_query)
-        skill_confidence_map = {row[0]: row[1] for row in skills_result.fetchall()}
-
-        response["skills"] = [
-            {
-                "id": skill.id,
-                "lightcast_id": skill.lightcast_id,
-                "name": skill.name,
-                "skill_type": skill.skill_type,
-                "category": skill.category,
-                "confidence": skill_confidence_map.get(skill.id, 0.0),
-            }
-            for skill in job.skills
-        ]
-    else:
-        response["skills"] = []
-
-    return response
-
-
-@router.get("/{job_id}")
 async def get_job(
     job_id: int,
     include_content: bool = Query(False, description="Include full raw content"),
@@ -522,6 +602,105 @@ async def get_job(
     api_key: str = Security(get_api_key),
 ):
     """Get detailed information about a specific job description."""
+
+    async def _get_job_details(
+        job_id: int,
+        db: AsyncSession,
+        include_content: bool = False,
+        include_sections: bool = True,
+        include_metadata: bool = True,
+        include_skills: bool = True,
+    ) -> dict:
+        """Get detailed information about a specific job description."""
+        query = select(JobDescription).where(JobDescription.id == job_id)
+        if include_sections:
+            query = query.options(selectinload(JobDescription.sections))
+        if include_metadata:
+            query = query.options(selectinload(JobDescription.job_metadata))
+        if include_skills:
+            query = query.options(selectinload(JobDescription.skills))
+
+        result = await db.execute(query)
+        job = result.scalar_one_or_none()
+
+        if not job:
+            raise HTTPException(status_code=404, detail="Job description not found")
+
+        response = {
+            "id": job.id,
+            "job_number": job.job_number,
+            "title": job.title,
+            "classification": job.classification,
+            "language": job.language,
+            "file_path": job.file_path,
+            "file_hash": job.file_hash,
+            "processed_date": (
+                job.processed_date.isoformat() if job.processed_date else None
+            ),
+            "created_at": job.created_at.isoformat() if job.created_at else None,
+            "updated_at": job.updated_at.isoformat() if job.updated_at else None,
+        }
+
+        if include_content:
+            response["raw_content"] = job.raw_content
+
+        if include_sections:
+            response["sections"] = [
+                {
+                    "id": section.id,
+                    "section_type": section.section_type,
+                    "section_content": section.section_content,
+                    "section_order": section.section_order,
+                }
+                for section in job.sections
+            ]
+
+        if include_metadata and job.job_metadata:
+            response["metadata"] = {
+                "reports_to": job.job_metadata.reports_to,
+                "department": job.job_metadata.department,
+                "location": job.job_metadata.location,
+                "fte_count": job.job_metadata.fte_count,
+                "salary_budget": (
+                    float(job.job_metadata.salary_budget)
+                    if job.job_metadata.salary_budget
+                    else None
+                ),
+                "effective_date": (
+                    job.job_metadata.effective_date.isoformat()
+                    if job.job_metadata.effective_date
+                    else None
+                ),
+            }
+        else:
+            response["metadata"] = None
+
+        if include_skills:
+            # Query to get skills with confidence scores
+            skills_query = select(
+                job_description_skills.c.skill_id,
+                job_description_skills.c.confidence,
+            ).where(job_description_skills.c.job_id == job_id)
+
+            skills_result = await db.execute(skills_query)
+            skill_confidence_map = {row[0]: row[1] for row in skills_result.fetchall()}
+
+            response["skills"] = [
+                {
+                    "id": skill.id,
+                    "lightcast_id": skill.lightcast_id,
+                    "name": skill.name,
+                    "skill_type": skill.skill_type,
+                    "category": skill.category,
+                    "confidence": skill_confidence_map.get(skill.id, 0.0),
+                }
+                for skill in job.skills
+            ]
+        else:
+            response["skills"] = []
+
+        return response
+
     try:
         return await _get_job_details(
             job_id=job_id,
@@ -543,7 +722,15 @@ async def get_job(
         raise HTTPException(status_code=500, detail="Failed to retrieve job details")
 
 
-@router.get("/{job_id}/sections/{section_type}")
+class JobSectionResponse(BaseModel):
+    job_id: int
+    section_id: int
+    section_type: Optional[str]
+    section_content: Optional[str]
+    section_order: Optional[int]
+
+
+@router.get("/{job_id}/sections/{section_type}", response_model=JobSectionResponse)
 async def get_job_section(
     job_id: int,
     section_type: str,
@@ -601,7 +788,22 @@ async def get_job_section(
         raise HTTPException(status_code=500, detail="Failed to retrieve section")
 
 
-@router.post("/", status_code=201)
+class CreatedJobDetail(BaseModel):
+    id: int
+    job_number: Optional[str]
+    title: Optional[str]
+    classification: Optional[str]
+    language: Optional[str]
+
+
+class CreateJobResponse(BaseModel):
+    status: str
+    message: str
+    job_id: int
+    job: CreatedJobDetail
+
+
+@router.post("/", status_code=201, response_model=CreateJobResponse)
 async def create_job(
     job_data: JobDescriptionCreate,
     db: AsyncSession = Depends(get_async_session),
@@ -676,7 +878,13 @@ async def create_job(
         raise HTTPException(status_code=500, detail="Failed to create job description")
 
 
-@router.post("/{job_id}/reprocess")
+class ReprocessJobResponse(BaseModel):
+    status: str
+    message: str
+    job_id: int
+
+
+@router.post("/{job_id}/reprocess", response_model=ReprocessJobResponse)
 async def reprocess_job(
     job_id: int,
     db: AsyncSession = Depends(get_async_session),
@@ -722,7 +930,12 @@ async def reprocess_job(
         )
 
 
-@router.delete("/{job_id}")
+class DeleteJobResponse(BaseModel):
+    status: str
+    message: str
+
+
+@router.delete("/{job_id}", response_model=DeleteJobResponse)
 async def delete_job(
     job_id: int,
     db: AsyncSession = Depends(get_async_session),
@@ -763,7 +976,23 @@ async def delete_job(
         raise HTTPException(status_code=500, detail="Failed to delete job description")
 
 
-@router.patch("/{job_id}")
+class UpdatedJobDetail(BaseModel):
+    id: int
+    job_number: Optional[str]
+    title: Optional[str]
+    classification: Optional[str]
+    language: Optional[str]
+    updated_at: Optional[str]
+
+
+class UpdateJobResponse(BaseModel):
+    status: str
+    message: str
+    job_id: int
+    job: UpdatedJobDetail
+
+
+@router.patch("/{job_id}", response_model=UpdateJobResponse)
 async def update_job(
     job_id: int,
     job_update: JobUpdate,
@@ -851,7 +1080,22 @@ async def update_job(
         raise HTTPException(status_code=500, detail="Failed to update job description")
 
 
-@router.patch("/{job_id}/sections/{section_id}")
+class UpdatedSectionDetail(BaseModel):
+    id: int
+    section_type: Optional[str]
+    section_content: Optional[str]
+    section_order: Optional[int]
+
+
+class UpdateJobSectionResponse(BaseModel):
+    status: str
+    message: str
+    section: UpdatedSectionDetail
+
+
+@router.patch(
+    "/{job_id}/sections/{section_id}", response_model=UpdateJobSectionResponse
+)
 async def update_job_section(
     job_id: int,
     section_id: int,
@@ -934,6 +1178,156 @@ async def update_job_section(
         raise HTTPException(status_code=500, detail="Failed to update job section")
 
 
+async def _build_export_query(
+    db: AsyncSession,
+    job_ids: Optional[List[int]],
+    filters: Dict[str, Any],
+    include_metadata: bool,
+):
+    query = select(JobDescription).options(
+        selectinload(JobDescription.sections),
+        selectinload(JobDescription.job_metadata),
+    )
+    if job_ids:
+        query = query.where(JobDescription.id.in_(job_ids))
+    else:
+        # Apply filters if no specific job_ids provided
+        if filters.get("classification"):
+            query = query.where(
+                JobDescription.classification.in_(filters["classification"])
+            )
+        if filters.get("language"):
+            query = query.where(JobDescription.language.in_(filters["language"]))
+        if filters.get("department") and include_metadata:
+            query = query.join(JobDescription.job_metadata).where(
+                JobMetadata.department.in_(filters["department"])
+            )
+    return query
+
+
+async def _format_jobs_as_json(jobs_data: List[Dict[str, Any]]) -> tuple[str, str, str]:
+    output_str = json.dumps(jobs_data, indent=2, default=str)
+    content_type = "application/json"
+    filename = f"jobs_export_{len(jobs_data)}_jobs.json"
+    return output_str, content_type, filename
+
+
+async def _format_jobs_as_csv(
+    jobs_data: List[Dict[str, Any]],
+    include_metadata: bool,
+    include_sections: bool,
+    include_content: bool,
+) -> tuple[str, str, str]:
+    output = io.StringIO()
+    if jobs_data:
+        # Flatten the data for CSV
+        flattened_data = []
+        for job_dict in jobs_data:
+            row = {
+                "id": job_dict["id"],
+                "job_number": job_dict["job_number"],
+                "title": job_dict["title"],
+                "classification": job_dict["classification"],
+                "language": job_dict["language"],
+                "file_path": job_dict["file_path"],
+                "processed_date": job_dict["processed_date"],
+                "created_at": job_dict["created_at"],
+                "updated_at": job_dict["updated_at"],
+            }
+
+            if include_metadata and "metadata" in job_dict and job_dict["metadata"]:
+                metadata_dict: Dict[str, Any] = cast(
+                    Dict[str, Any], job_dict["metadata"]
+                )
+                row.update(
+                    {
+                        "department": metadata_dict.get("department"),
+                        "reports_to": metadata_dict.get("reports_to"),
+                        "location": metadata_dict.get("location"),
+                        "fte_count": metadata_dict.get("fte_count"),
+                        "salary_budget": metadata_dict.get("salary_budget"),
+                    }
+                )
+
+            if include_sections and "sections" in job_dict:
+                # Add section content as separate columns
+                sections_dict = {
+                    s["section_type"]: s["section_content"]
+                    for s in cast(List[Dict[str, Any]], job_dict["sections"])
+                }
+                row.update(sections_dict)
+
+            if include_content:
+                row["raw_content"] = job_dict.get("raw_content", "")
+
+            flattened_data.append(row)
+
+        writer = csv.DictWriter(output, fieldnames=flattened_data[0].keys())
+        writer.writeheader()
+        writer.writerows(flattened_data)
+
+    output_str = output.getvalue()
+    output.close()
+    content_type = "text/csv"
+    filename = f"jobs_export_{len(jobs_data)}_jobs.csv"
+    return output_str, content_type, filename
+
+
+async def _format_jobs_as_txt(
+    jobs_data: List[Dict[str, Any]],
+    include_metadata: bool,
+    include_sections: bool,
+    include_content: bool,
+) -> tuple[str, str, str]:
+    output_lines = []
+    output_lines.append(f"BULK JOB EXPORT - {len(jobs_data)} Jobs")
+    output_lines.append("=" * 50)
+    output_lines.append("")
+
+    for i, job_dict in enumerate(jobs_data, 1):
+        output_lines.append(f"JOB {i}: {job_dict['title']} ({job_dict['job_number']})")
+        output_lines.append("-" * 50)
+        output_lines.append(f"ID: {job_dict['id']}")
+        output_lines.append(f"Classification: {job_dict['classification']}")
+        output_lines.append(f"Language: {job_dict['language']}")
+        output_lines.append(f"Processed: {job_dict['processed_date']}")
+
+        if include_metadata and "metadata" in job_dict and job_dict["metadata"]:
+            metadata: Dict[str, Any] = cast(Dict[str, Any], job_dict["metadata"])
+            output_lines.append("")
+            output_lines.append("METADATA:")
+            for key, value in metadata.items():
+                if value:
+                    output_lines.append(f"  {key.replace('_', ' ').title()}: {value}")
+
+        if include_sections and "sections" in job_dict:
+            output_lines.append("")
+            output_lines.append("SECTIONS:")
+            sections_list: List[Dict[str, Any]] = cast(
+                List[Dict[str, Any]], job_dict["sections"]
+            )
+            for section in sections_list:
+                output_lines.append(
+                    f"  {section['section_type'].replace('_', ' ').title()}:"
+                )
+                output_lines.append(f"    {section['section_content'][:200]}...")
+
+        if include_content:
+            output_lines.append("")
+            output_lines.append("CONTENT:")
+            output_lines.append(
+                cast(str, job_dict.get("raw_content", ""))[:500] + "..."
+            )
+
+        output_lines.append("")
+        output_lines.append("")
+
+    output_str = "\n".join(output_lines)
+    content_type = "text/plain"
+    filename = f"jobs_export_{len(jobs_data)}_jobs.txt"
+    return output_str, content_type, filename
+
+
 @router.post("/export/bulk")
 async def bulk_export_jobs(
     export_request: Dict[str, Any],
@@ -968,26 +1362,7 @@ async def bulk_export_jobs(
         include_content = export_request.get("include_content", False)
         filters = export_request.get("filters", {})
 
-        # Build query based on job_ids or filters
-        query = select(JobDescription).options(
-            selectinload(JobDescription.sections),
-            selectinload(JobDescription.job_metadata),
-        )
-        if job_ids:
-            query = query.where(JobDescription.id.in_(job_ids))
-        else:
-            # Apply filters if no specific job_ids provided
-            if filters.get("classification"):
-                query = query.where(
-                    JobDescription.classification.in_(filters["classification"])
-                )
-            if filters.get("language"):
-                query = query.where(JobDescription.language.in_(filters["language"]))
-            if filters.get("department") and include_metadata:
-                query = query.join(JobDescription.job_metadata).where(
-                    JobMetadata.department.in_(filters["department"])
-                )
-
+        query = await _build_export_query(db, job_ids, filters, include_metadata)
         result = await db.execute(query)
         jobs = result.scalars().all()
 
@@ -1035,123 +1410,15 @@ async def bulk_export_jobs(
 
         # Generate export based on format
         if export_format == "json":
-            output_str = json.dumps(jobs_data, indent=2, default=str)
-            content_type = "application/json"
-            filename = f"jobs_export_{len(jobs_data)}_jobs.json"
-
+            output_str, content_type, filename = await _format_jobs_as_json(jobs_data)
         elif export_format == "csv":
-            output = io.StringIO()
-            if jobs_data:
-                # Flatten the data for CSV
-                flattened_data = []
-                for job_dict in jobs_data:
-                    row = {
-                        "id": job_dict["id"],
-                        "job_number": job_dict["job_number"],
-                        "title": job_dict["title"],
-                        "classification": job_dict["classification"],
-                        "language": job_dict["language"],
-                        "file_path": job_dict["file_path"],
-                        "processed_date": job_dict["processed_date"],
-                        "created_at": job_dict["created_at"],
-                        "updated_at": job_dict["updated_at"],
-                    }
-
-                    if (
-                        include_metadata
-                        and "metadata" in job_dict
-                        and job_dict["metadata"]
-                    ):
-                        metadata_dict: Dict[str, Any] = cast(
-                            Dict[str, Any], job_dict["metadata"]
-                        )
-                        row.update(
-                            {
-                                "department": metadata_dict.get("department"),
-                                "reports_to": metadata_dict.get("reports_to"),
-                                "location": metadata_dict.get("location"),
-                                "fte_count": metadata_dict.get("fte_count"),
-                                "salary_budget": metadata_dict.get("salary_budget"),
-                            }
-                        )
-
-                    if include_sections and "sections" in job_dict:
-                        # Add section content as separate columns
-                        sections_dict = {
-                            s["section_type"]: s["section_content"]
-                            for s in cast(List[Dict[str, Any]], job_dict["sections"])
-                        }
-                        row.update(sections_dict)
-
-                    if include_content:
-                        row["raw_content"] = job_dict.get("raw_content", "")
-
-                    flattened_data.append(row)
-
-                writer = csv.DictWriter(output, fieldnames=flattened_data[0].keys())
-                writer.writeheader()
-                writer.writerows(flattened_data)
-
-            output_str = output.getvalue()
-            output.close()
-            content_type = "text/csv"
-            filename = f"jobs_export_{len(jobs_data)}_jobs.csv"
-
+            output_str, content_type, filename = await _format_jobs_as_csv(
+                jobs_data, include_metadata, include_sections, include_content
+            )
         else:  # Default to txt format
-            output_lines = []
-            output_lines.append(f"BULK JOB EXPORT - {len(jobs_data)} Jobs")
-            output_lines.append("=" * 50)
-            output_lines.append("")
-
-            for i, job_dict in enumerate(jobs_data, 1):
-                output_lines.append(
-                    f"JOB {i}: {job_dict['title']} ({job_dict['job_number']})"
-                )
-                output_lines.append("-" * 50)
-                output_lines.append(f"ID: {job_dict['id']}")
-                output_lines.append(f"Classification: {job_dict['classification']}")
-                output_lines.append(f"Language: {job_dict['language']}")
-                output_lines.append(f"Processed: {job_dict['processed_date']}")
-
-                if include_metadata and "metadata" in job_dict and job_dict["metadata"]:
-                    metadata: Dict[str, Any] = cast(
-                        Dict[str, Any], job_dict["metadata"]
-                    )
-                    output_lines.append("")
-                    output_lines.append("METADATA:")
-                    for key, value in metadata.items():
-                        if value:
-                            output_lines.append(
-                                f"  {key.replace('_', ' ').title()}: {value}"
-                            )
-
-                if include_sections and "sections" in job_dict:
-                    output_lines.append("")
-                    output_lines.append("SECTIONS:")
-                    sections_list: List[Dict[str, Any]] = cast(
-                        List[Dict[str, Any]], job_dict["sections"]
-                    )
-                    for section in sections_list:
-                        output_lines.append(
-                            f"  {section['section_type'].replace('_', ' ').title()}:"
-                        )
-                        output_lines.append(
-                            f"    {section['section_content'][:200]}..."
-                        )
-
-                if include_content:
-                    output_lines.append("")
-                    output_lines.append("CONTENT:")
-                    output_lines.append(
-                        cast(str, job_dict.get("raw_content", ""))[:500] + "..."
-                    )
-
-                output_lines.append("")
-                output_lines.append("")
-
-            output_str = "\n".join(output_lines)
-            content_type = "text/plain"
-            filename = f"jobs_export_{len(jobs_data)}_jobs.txt"
+            output_str, content_type, filename = await _format_jobs_as_txt(
+                jobs_data, include_metadata, include_sections, include_content
+            )
 
         # Return as streaming response
         return StreamingResponse(
@@ -1173,7 +1440,25 @@ async def bulk_export_jobs(
         raise HTTPException(status_code=500, detail=f"Export failed: {str(e)}")
 
 
-@router.get("/export/formats")
+class ExportFormatDetail(BaseModel):
+    name: str
+    description: str
+    content_type: str
+    extension: str
+
+
+class ExportOptionDetail(BaseModel):
+    name: str
+    description: str
+    default: bool
+
+
+class ExportFormatsResponse(BaseModel):
+    formats: Dict[str, ExportFormatDetail]
+    options: Dict[str, ExportOptionDetail]
+
+
+@router.get("/export/formats", response_model=ExportFormatsResponse)
 async def get_export_formats(api_key: str = Security(get_api_key)):
     """Get available export formats and options."""
     return {

@@ -302,9 +302,6 @@ export function AppHeader({
                       }
                       disabled={isDisabled}
                       aria-selected={isActive}
-                      aria-controls={
-                        isDisabled ? undefined : `${item.id}-panel`
-                      }
                       aria-disabled={isDisabled}
                       tabIndex={isDisabled ? -1 : isActive ? 0 : -1}
                       data-testid={isActive ? "active-tab" : undefined}
@@ -312,7 +309,7 @@ export function AppHeader({
                       className={cn(
                         "w-full justify-start gap-3 h-11",
                         isActive &&
-                          "bg-blue-50 text-blue-600 dark:bg-blue-900/20 dark:text-blue-400",
+                          "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400",
                         isDisabled && "opacity-50 cursor-not-allowed",
                       )}
                       title={tooltipText}
@@ -379,7 +376,6 @@ export function AppHeader({
                   }
                   disabled={isDisabled}
                   aria-selected={isActive}
-                  aria-controls={isDisabled ? undefined : `${item.id}-panel`}
                   aria-disabled={isDisabled}
                   aria-label={label}
                   tabIndex={isDisabled ? -1 : isActive ? 0 : -1}
@@ -399,7 +395,7 @@ export function AppHeader({
                     // Active state
                     isActive && [
                       "bg-blue-50/80 dark:bg-blue-900/20",
-                      "text-blue-600 dark:text-blue-400",
+                      "text-blue-700 dark:text-blue-400",
                       "shadow-inner",
                     ],
 

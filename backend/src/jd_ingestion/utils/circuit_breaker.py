@@ -82,17 +82,23 @@ class CircuitBreaker:
 
         # Check if circuit is open
         if not self._can_execute():
-            self._record_blocked_request()
+            # Don't count blocked requests in total_requests
             raise CircuitBreakerOpenException(
                 f"Circuit breaker '{self.name}' is OPEN. Operation '{operation_name}' blocked."
             )
 
         try:
-            # Execute operation with timeout
+            # Record the start of the request only if it wasn't blocked
             self.metrics.total_requests += 1
+
+            # Yield control to the caller to execute their operation
+            # Users should wrap their code with asyncio.wait_for if they want timeouts:
+            # async with circuit_breaker.protect("op"):
+            #     await asyncio.wait_for(some_operation(), timeout=30)
+            # OR the timeout can be enforced at a higher level
             yield
 
-            # Success
+            # Success - record it
             execution_time = time.time() - start_time
             self._record_success(execution_time)
 

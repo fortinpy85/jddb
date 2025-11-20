@@ -10,8 +10,13 @@ from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 
 from ...database.connection import get_async_session
-from ...services.job_analysis_service import job_analysis_service
+from ...services.job_analysis_service import JobAnalysisService
 from ...utils.logging import get_logger
+
+
+async def get_job_analysis_service() -> JobAnalysisService:
+    return JobAnalysisService()
+
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["analysis"])
@@ -46,9 +51,18 @@ class SkillGapRequest(BaseModel):
     )
 
 
-@router.post("/compare")
+class JobComparisonResponse(BaseModel):
+    job_a: Dict[str, Any]
+    job_b: Dict[str, Any]
+    analyses: Dict[str, Any]
+    overall_similarity_score: Optional[float] = None
+
+
+@router.post("/compare", response_model=JobComparisonResponse)
 async def compare_jobs(
-    request: JobComparisonRequest, db: AsyncSession = Depends(get_async_session)
+    request: JobComparisonRequest,
+    db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Perform comprehensive comparison between two jobs.
@@ -83,15 +97,34 @@ async def compare_jobs(
         return result
 
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Job comparison failed", error=str(e))
         raise HTTPException(status_code=500, detail="Comparison analysis failed")
 
 
-@router.post("/batch-compare")
+class BatchComparisonResult(BaseModel):
+    job_id: int
+    job_title: str
+    classification: str
+    score: float
+    analysis: Dict[str, Any]
+
+
+class BatchComparisonResponse(BaseModel):
+    base_job_id: int
+    comparison_type: str
+    total_comparisons: int
+    results: List[BatchComparisonResult]
+
+
+@router.post("/batch-compare", response_model=BatchComparisonResponse)
 async def batch_compare_jobs(
-    request: BatchComparisonRequest, db: AsyncSession = Depends(get_async_session)
+    request: BatchComparisonRequest,
+    db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Compare one job against multiple other jobs.
@@ -158,12 +191,20 @@ async def batch_compare_jobs(
             "results": results,
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Batch comparison failed", error=str(e))
         raise HTTPException(status_code=500, detail="Batch comparison failed")
 
 
-@router.get("/career-paths/{job_id}")
+class CareerPathResponse(BaseModel):
+    job_id: int
+    career_paths: List[Dict[str, Any]]
+    total_paths: int
+
+
+@router.get("/career-paths/{job_id}", response_model=CareerPathResponse)
 async def get_career_paths(
     job_id: int,
     target_classifications: Optional[str] = Query(
@@ -171,6 +212,7 @@ async def get_career_paths(
     ),
     limit: int = Query(10, le=50, description="Maximum number of paths"),
     db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Find potential career progression paths from a given job.
@@ -200,7 +242,9 @@ async def get_career_paths(
         return result
 
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Career path analysis failed", error=str(e))
         raise HTTPException(status_code=500, detail="Career path analysis failed")
@@ -208,7 +252,9 @@ async def get_career_paths(
 
 @router.post("/skill-gap")
 async def analyze_skill_gap(
-    request: SkillGapRequest, db: AsyncSession = Depends(get_async_session)
+    request: SkillGapRequest,
+    db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Detailed skill gap analysis between two positions.
@@ -228,17 +274,32 @@ async def analyze_skill_gap(
         return comparison["analyses"]["skill_gap"]
 
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Skill gap analysis failed", error=str(e))
         raise HTTPException(status_code=500, detail="Skill gap analysis failed")
 
 
-@router.get("/classification-benchmark/{classification}")
+class ClassificationBenchmarkResponse(BaseModel):
+    classification: str
+    average_salary_range: Optional[Dict[str, Any]]
+    common_skills: List[Dict[str, Any]]
+    typical_experience: Optional[str]
+    education_requirements: Optional[str]
+    department_breakdown: Optional[Dict[str, Any]]
+
+
+@router.get(
+    "/classification-benchmark/{classification}",
+    response_model=ClassificationBenchmarkResponse,
+)
 async def get_classification_benchmark(
     classification: str,
     department: Optional[str] = Query(None, description="Filter by department"),
     db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Get benchmark data for a specific job classification.
@@ -259,16 +320,26 @@ async def get_classification_benchmark(
 
         return result
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Classification benchmark failed", error=str(e))
         raise HTTPException(status_code=500, detail="Benchmark analysis failed")
 
 
-@router.post("/extract-skills/{job_id}")
+class SkillExtractionResponse(BaseModel):
+    job_id: int
+    total_skills: int
+    skills_by_category: Dict[str, List[Dict[str, Any]]]
+    all_skills: List[Dict[str, Any]]
+
+
+@router.post("/extract-skills/{job_id}", response_model=SkillExtractionResponse)
 async def extract_job_skills(
     job_id: int,
     refresh: bool = Query(False, description="Force re-extraction of skills"),
     db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Extract and return skills from a job description.
@@ -297,19 +368,28 @@ async def extract_job_skills(
         }
 
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Skill extraction failed", job_id=job_id, error=str(e))
         raise HTTPException(status_code=500, detail="Skill extraction failed")
 
 
-@router.get("/similar-salary-range/{job_id}")
+class SimilarSalaryRangeResponse(BaseModel):
+    job_id: int
+    similar_jobs: List[Dict[str, Any]]
+    total_similar_jobs: int
+
+
+@router.get("/similar-salary-range/{job_id}", response_model=SimilarSalaryRangeResponse)
 async def get_similar_salary_range(
     job_id: int,
     tolerance: float = Query(
         0.15, ge=0.05, le=0.5, description="Salary range tolerance"
     ),
     db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Find jobs with similar salary ranges.
@@ -330,17 +410,28 @@ async def get_similar_salary_range(
 
         return result
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Salary range analysis failed", error=str(e))
         raise HTTPException(status_code=500, detail="Salary analysis failed")
 
 
-@router.get("/job-clusters")
+class JobClustersResponse(BaseModel):
+    classification: Optional[str]
+    method: str
+    n_clusters: int
+    clusters: List[Dict[str, Any]]
+    total_jobs_clustered: int
+
+
+@router.get("/job-clusters", response_model=JobClustersResponse)
 async def get_job_clusters(
     classification: Optional[str] = Query(None, description="Filter by classification"),
     method: str = Query("similarity", description="Clustering method"),
     n_clusters: int = Query(5, ge=2, le=20, description="Number of clusters"),
     db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Discover job clusters based on similarity.
@@ -365,16 +456,27 @@ async def get_job_clusters(
 
         return result
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Job clustering failed", error=str(e))
         raise HTTPException(status_code=500, detail="Clustering analysis failed")
 
 
-@router.get("/compensation-analysis")
+class CompensationAnalysisResponse(BaseModel):
+    classification: Optional[str]
+    department: Optional[str]
+    salary_statistics: Dict[str, Any]
+    benefit_comparisons: List[Dict[str, Any]]
+    compensation_trends: List[Dict[str, Any]]
+
+
+@router.get("/compensation-analysis", response_model=CompensationAnalysisResponse)
 async def get_compensation_analysis(
     classification: Optional[str] = Query(None, description="Filter by classification"),
     department: Optional[str] = Query(None, description="Filter by department"),
     db: AsyncSession = Depends(get_async_session),
+    job_analysis_service: JobAnalysisService = Depends(get_job_analysis_service),
 ):
     """
     Comprehensive compensation analysis across positions.
@@ -395,6 +497,8 @@ async def get_compensation_analysis(
 
         return result
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Compensation analysis failed", error=str(e))
         raise HTTPException(status_code=500, detail="Compensation analysis failed")

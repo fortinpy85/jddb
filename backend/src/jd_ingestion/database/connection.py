@@ -4,7 +4,8 @@ from sqlalchemy.ext.asyncio import (
     AsyncSession,
 )
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, Session, declarative_base
+from sqlalchemy.orm import sessionmaker, Session
+from ..database.models import Base
 from typing import (
     AsyncGenerator,
     Iterator,
@@ -28,26 +29,25 @@ __all__ = [
     "get_db",
 ]
 
-Base = declarative_base()
 
 sync_engine = create_engine(
-    settings.database_sync_url,
+    settings.database.sync_url,
     echo=settings.debug,
     pool_pre_ping=True,
-    pool_size=20,  # Increased from default 5
-    max_overflow=40,  # Increased from default 10
-    pool_recycle=3600,  # Recycle connections after 1 hour
-    pool_timeout=30,  # Wait up to 30s for connection
+    pool_size=settings.database.pool_size,
+    max_overflow=settings.database.max_overflow,
+    pool_recycle=settings.database.pool_recycle,
+    pool_timeout=settings.database.pool_timeout,
 )
 
 async_engine = create_async_engine(
-    settings.database_url,
+    settings.database.url,
     echo=settings.debug,
-    pool_pre_ping=True,  # Verify connections before use
-    pool_size=20,  # Increased from default 5 for concurrent load
-    max_overflow=40,  # Increased from default 10 to handle spikes
-    pool_recycle=3600,  # Recycle connections after 1 hour to prevent stale connections
-    pool_timeout=30,  # Wait up to 30s for connection acquisition
+    pool_pre_ping=True,
+    pool_size=settings.database.pool_size,
+    max_overflow=settings.database.max_overflow,
+    pool_recycle=settings.database.pool_recycle,
+    pool_timeout=settings.database.pool_timeout,
     connect_args={
         "server_settings": {
             "application_name": "jd_ingestion_engine",
@@ -73,7 +73,7 @@ def configure_mappers() -> None:
         from sqlalchemy.orm import configure_mappers
 
         configure_mappers()
-    except Exception as e:
+    except RuntimeError as e:
         # If configure_mappers fails, it's likely already configured
         logger.debug(f"Mapper configuration skipped (likely already configured): {e}")
 

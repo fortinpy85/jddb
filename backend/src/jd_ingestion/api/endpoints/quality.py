@@ -8,8 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 
 from ...database.connection import get_async_session
-from ...services.quality_service import quality_service
+from ...services.quality_service import QualityService
 from ...utils.logging import get_logger
+
+
+async def get_quality_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> QualityService:
+    return QualityService(db)
+
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["quality"])
@@ -29,9 +36,16 @@ class QualityReportRequest(BaseModel):
     include_details: bool = True
 
 
-@router.post("/metrics/calculate")
+class CalculateQualityMetricsResponse(BaseModel):
+    status: str
+    message: str
+    results: Dict[str, Any]
+
+
+@router.post("/metrics/calculate", response_model=CalculateQualityMetricsResponse)
 async def calculate_quality_metrics(
-    request: QualityMetricsRequest, db: AsyncSession = Depends(get_async_session)
+    request: QualityMetricsRequest,
+    quality_service: QualityService = Depends(get_quality_service),
 ) -> Dict[str, Any]:
     """
     Calculate data quality metrics for jobs.
@@ -47,7 +61,7 @@ async def calculate_quality_metrics(
         logger.info("Starting quality metrics calculation", job_ids=request.job_ids)
 
         result = await quality_service.batch_calculate_quality_metrics(
-            db=db, job_ids=request.job_ids
+            job_ids=request.job_ids
         )
 
         logger.info(
@@ -69,9 +83,16 @@ async def calculate_quality_metrics(
         )
 
 
-@router.get("/metrics/{job_id}")
+class JobQualityMetricsResponse(BaseModel):
+    job_id: int
+    metrics: Dict[str, Any]
+    status: str
+
+
+@router.get("/metrics/{job_id}", response_model=JobQualityMetricsResponse)
 async def get_job_quality_metrics(
-    job_id: int, db: AsyncSession = Depends(get_async_session)
+    job_id: int,
+    quality_service: QualityService = Depends(get_quality_service),
 ) -> Dict[str, Any]:
     """
     Get quality metrics for a specific job.
@@ -86,7 +107,7 @@ async def get_job_quality_metrics(
     try:
         logger.info("Retrieving quality metrics for job", job_id=job_id)
 
-        metrics = await quality_service.calculate_quality_metrics_for_job(db, job_id)
+        metrics = await quality_service.calculate_quality_metrics_for_job(job_id)
 
         return {"job_id": job_id, "metrics": metrics, "status": "success"}
 
@@ -100,9 +121,15 @@ async def get_job_quality_metrics(
         )
 
 
-@router.post("/report")
+class QualityReportResponse(BaseModel):
+    status: str
+    report: Dict[str, Any]
+
+
+@router.post("/report", response_model=QualityReportResponse)
 async def generate_quality_report(
-    request: QualityReportRequest, db: AsyncSession = Depends(get_async_session)
+    request: QualityReportRequest,
+    quality_service: QualityService = Depends(get_quality_service),
 ) -> Dict[str, Any]:
     """
     Generate a comprehensive quality report.
@@ -117,7 +144,7 @@ async def generate_quality_report(
     try:
         logger.info("Generating quality report", job_id=request.job_id)
 
-        report = await quality_service.get_quality_report(db=db, job_id=request.job_id)
+        report = await quality_service.get_quality_report(job_id=request.job_id)
 
         return {"status": "success", "report": report}
 
@@ -131,9 +158,14 @@ async def generate_quality_report(
         )
 
 
-@router.get("/overview")
+class QualityOverviewResponse(BaseModel):
+    status: str
+    overview: Dict[str, Any]
+
+
+@router.get("/overview", response_model=QualityOverviewResponse)
 async def get_quality_overview(
-    db: AsyncSession = Depends(get_async_session),
+    quality_service: QualityService = Depends(get_quality_service),
 ) -> Dict[str, Any]:
     """
     Get system-wide quality overview.
@@ -147,7 +179,7 @@ async def get_quality_overview(
     try:
         logger.info("Generating system quality overview")
 
-        overview = await quality_service.get_quality_report(db=db, job_id=None)
+        overview = await quality_service.get_quality_report(job_id=None)
 
         return {"status": "success", "overview": overview}
 
@@ -158,9 +190,19 @@ async def get_quality_overview(
         )
 
 
-@router.get("/validation/{job_id}")
+class ValidateJobContentResponse(BaseModel):
+    job_id: int
+    validation_status: str
+    validation_results: Dict[str, Any]
+    quality_flags: Dict[str, Any]
+    overall_score: float
+    recommendations: List[str]
+
+
+@router.get("/validation/{job_id}", response_model=ValidateJobContentResponse)
 async def validate_job_content(
-    job_id: int, db: AsyncSession = Depends(get_async_session)
+    job_id: int,
+    quality_service: QualityService = Depends(get_quality_service),
 ) -> Dict[str, Any]:
     """
     Perform detailed content validation for a specific job.
@@ -175,8 +217,7 @@ async def validate_job_content(
     try:
         logger.info("Performing content validation for job", job_id=job_id)
 
-        # Calculate fresh metrics which includes validation
-        metrics = await quality_service.calculate_quality_metrics_for_job(db, job_id)
+        metrics = await quality_service.calculate_quality_metrics_for_job(job_id)
 
         return {
             "job_id": job_id,
@@ -199,12 +240,19 @@ async def validate_job_content(
         )
 
 
-@router.get("/stats/distribution")
+class QualityDistributionResponse(BaseModel):
+    status: str
+    metric: str
+    distribution: List[Dict[str, Any]]
+    overview: Dict[str, Any]
+
+
+@router.get("/stats/distribution", response_model=QualityDistributionResponse)
 async def get_quality_distribution(
     metric: str = Query(
         "content_completeness_score", description="Metric to analyze distribution"
     ),
-    db: AsyncSession = Depends(get_async_session),
+    quality_service: QualityService = Depends(get_quality_service),
 ) -> Dict[str, Any]:
     """
     Get quality metrics distribution statistics.
@@ -220,7 +268,7 @@ async def get_quality_distribution(
         logger.info("Generating quality distribution statistics", metric=metric)
 
         # Get system overview which includes distribution data
-        overview = await quality_service.get_quality_report(db=db, job_id=None)
+        overview = await quality_service.get_quality_report(job_id=None)
 
         return {
             "status": "success",
@@ -238,9 +286,15 @@ async def get_quality_distribution(
         )
 
 
-@router.post("/batch/validate")
+class BatchValidationResponse(BaseModel):
+    status: str
+    validation_summary: Dict[str, Any]
+
+
+@router.post("/batch/validate", response_model=BatchValidationResponse)
 async def batch_validate_jobs(
-    job_ids: Optional[List[int]] = None, db: AsyncSession = Depends(get_async_session)
+    job_ids: Optional[List[int]] = None,
+    quality_service: QualityService = Depends(get_quality_service),
 ) -> Dict[str, Any]:
     """
     Perform batch validation of multiple jobs.
@@ -259,9 +313,7 @@ async def batch_validate_jobs(
         )
 
         # Use the batch calculation which includes validation
-        result = await quality_service.batch_calculate_quality_metrics(
-            db=db, job_ids=job_ids
-        )
+        result = await quality_service.batch_calculate_quality_metrics(job_ids=job_ids)
 
         return {
             "status": "completed",
@@ -280,9 +332,20 @@ async def batch_validate_jobs(
         )
 
 
-@router.get("/recommendations/{job_id}")
+class QualityRecommendationsResponse(BaseModel):
+    job_id: int
+    high_quality: bool
+    needs_review: bool
+    processing_issues: bool
+    content_issues: bool
+    recommendations: List[str]
+    priority: str
+
+
+@router.get("/recommendations/{job_id}", response_model=QualityRecommendationsResponse)
 async def get_quality_recommendations(
-    job_id: int, db: AsyncSession = Depends(get_async_session)
+    job_id: int,
+    quality_service: QualityService = Depends(get_quality_service),
 ) -> Dict[str, Any]:
     """
     Get quality improvement recommendations for a specific job.
@@ -298,7 +361,7 @@ async def get_quality_recommendations(
         logger.info("Generating quality recommendations for job", job_id=job_id)
 
         # Get current metrics
-        metrics = await quality_service.calculate_quality_metrics_for_job(db, job_id)
+        metrics = await quality_service.calculate_quality_metrics_for_job(job_id)
         quality_flags = metrics.get("quality_flags", {})
 
         return {

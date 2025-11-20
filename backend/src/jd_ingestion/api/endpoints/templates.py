@@ -6,17 +6,19 @@ FastAPI endpoints for job description template generation and management.
 
 import logging
 from typing import Optional, Dict, Any, List
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
 from pydantic import BaseModel, Field
 
 from ...services.template_generation_service import TemplateGenerationService
 
+
+async def get_template_generation_service() -> TemplateGenerationService:
+    return TemplateGenerationService()
+
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/templates", tags=["templates"])
-
-# Initialize service
-template_service = TemplateGenerationService()
 
 
 # Pydantic Models
@@ -40,8 +42,17 @@ class VariationRequest(BaseModel):
     count: int = Field(3, ge=1, le=5, description="Number of variations")
 
 
-@router.get("/classifications", response_model=List[Dict[str, str]])
-async def get_classifications():
+class ClassificationResponse(BaseModel):
+    classification: str
+    description: str
+
+
+@router.get("/classifications", response_model=List[ClassificationResponse])
+async def get_classifications(
+    template_service: TemplateGenerationService = Depends(
+        get_template_generation_service
+    ),
+):
     """Get list of available job classifications."""
     try:
         classifications = template_service.get_available_classifications()
@@ -53,8 +64,18 @@ async def get_classifications():
         )
 
 
-@router.post("/generate", response_model=Dict[str, Any])
-async def generate_template(request: TemplateRequest):
+class GenerateTemplateResponse(BaseModel):
+    success: bool
+    template: Dict[str, Any]
+
+
+@router.post("/generate", response_model=GenerateTemplateResponse)
+async def generate_template(
+    request: TemplateRequest,
+    template_service: TemplateGenerationService = Depends(
+        get_template_generation_service
+    ),
+):
     """
     Generate a job description template for a specific classification.
 
@@ -83,11 +104,22 @@ async def generate_template(request: TemplateRequest):
         )
 
 
-@router.get("/generate/{classification}", response_model=Dict[str, Any])
+class GenerateTemplateByClassificationResponse(BaseModel):
+    success: bool
+    template: Dict[str, Any]
+
+
+@router.get(
+    "/generate/{classification}",
+    response_model=GenerateTemplateByClassificationResponse,
+)
 async def generate_template_by_classification(
     classification: str,
     level: Optional[str] = Query(None, description="Classification level"),
     language: str = Query("en", description="Template language (en or fr)"),
+    template_service: TemplateGenerationService = Depends(
+        get_template_generation_service
+    ),
 ):
     """
     Generate a template using path parameter for classification.
@@ -119,8 +151,19 @@ async def generate_template_by_classification(
         )
 
 
-@router.post("/customize", response_model=Dict[str, Any])
-async def customize_template(request: CustomizationRequest):
+class CustomizeTemplateResponse(BaseModel):
+    success: bool
+    template: Dict[str, Any]
+    customizations_applied: int
+
+
+@router.post("/customize", response_model=CustomizeTemplateResponse)
+async def customize_template(
+    request: CustomizationRequest,
+    template_service: TemplateGenerationService = Depends(
+        get_template_generation_service
+    ),
+):
     """
     Customize a template by replacing placeholders with actual content.
 
@@ -149,8 +192,19 @@ async def customize_template(request: CustomizationRequest):
         )
 
 
-@router.post("/variations", response_model=Dict[str, Any])
-async def generate_variations(request: VariationRequest):
+class GenerateVariationsResponse(BaseModel):
+    success: bool
+    variations: List[Dict[str, Any]]
+    count: int
+
+
+@router.post("/variations", response_model=GenerateVariationsResponse)
+async def generate_variations(
+    request: VariationRequest,
+    template_service: TemplateGenerationService = Depends(
+        get_template_generation_service
+    ),
+):
     """
     Generate multiple variations of a template.
 
@@ -179,8 +233,19 @@ async def generate_variations(request: VariationRequest):
         )
 
 
-@router.post("/placeholders", response_model=Dict[str, Any])
-async def extract_placeholders(template: Dict[str, Any]):
+class ExtractPlaceholdersResponse(BaseModel):
+    success: bool
+    placeholders: List[str]
+    count: int
+
+
+@router.post("/placeholders", response_model=ExtractPlaceholdersResponse)
+async def extract_placeholders(
+    template: Dict[str, Any],
+    template_service: TemplateGenerationService = Depends(
+        get_template_generation_service
+    ),
+):
     """
     Extract all placeholders from a template.
 
@@ -206,8 +271,18 @@ async def extract_placeholders(template: Dict[str, Any]):
         )
 
 
-@router.post("/validate", response_model=Dict[str, Any])
-async def validate_template(template: Dict[str, Any]):
+class ValidateTemplateResponse(BaseModel):
+    success: bool
+    validation: Dict[str, Any]
+
+
+@router.post("/validate", response_model=ValidateTemplateResponse)
+async def validate_template(
+    template: Dict[str, Any],
+    template_service: TemplateGenerationService = Depends(
+        get_template_generation_service
+    ),
+):
     """
     Validate template structure and content.
 
@@ -232,10 +307,18 @@ async def validate_template(template: Dict[str, Any]):
         )
 
 
-@router.get("/bilingual/{classification}", response_model=Dict[str, Any])
+class GetBilingualTemplateResponse(BaseModel):
+    success: bool
+    template: Dict[str, Any]
+
+
+@router.get("/bilingual/{classification}", response_model=GetBilingualTemplateResponse)
 async def get_bilingual_template(
     classification: str,
     level: Optional[str] = Query(None, description="Classification level"),
+    template_service: TemplateGenerationService = Depends(
+        get_template_generation_service
+    ),
 ):
     """
     Get both English and French versions of a template.

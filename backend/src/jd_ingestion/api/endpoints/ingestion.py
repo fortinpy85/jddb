@@ -6,39 +6,85 @@ from typing import Any, Dict, List, Optional
 
 # Third-party imports
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from pydantic import BaseModel
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Local imports
 from ...config import settings
 from ...core.file_discovery import FileDiscovery
-from ...processors.content_processor import ProcessedContent
+from ...processors.content_processor import ProcessedContent, ContentProcessor
 from ...database.connection import get_async_session
 from ...database.models import ContentChunk, JobDescription, JobMetadata, JobSection
-from ...processors.content_processor import ContentProcessor
+from ...services.embedding_service import EmbeddingService
+from ...services.skill_extraction_service import SkillExtractionService
 from ...utils.circuit_breaker import circuit_breaker_manager
 from ...utils.error_handler import handle_errors, retry_on_failure
 from ...utils.logging import get_logger
+from ...tasks.celery_app import celery_app
 
 logger = get_logger(__name__)
 router = APIRouter()
 
 
-@router.post("/scan-directory")
+async def get_file_discovery() -> FileDiscovery:
+    """Dependency for FileDiscovery service."""
+    return FileDiscovery()
+
+
+async def get_content_processor(
+    db: AsyncSession = Depends(get_async_session),
+) -> ContentProcessor:
+    """Dependency for ContentProcessor service."""
+    return ContentProcessor(db)
+
+
+async def get_embedding_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> EmbeddingService:
+    """Dependency for embedding service."""
+    return EmbeddingService(db)
+
+
+async def get_skill_extraction_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> SkillExtractionService:
+    """Dependency for skill extraction service."""
+    return SkillExtractionService(db)
+
+
+class FileMetadata(BaseModel):
+    file_path: str
+    job_number: Optional[str]
+    classification: Optional[str]
+    language: Optional[str]
+    title: Optional[str]
+    file_size: int
+    is_valid: bool
+    validation_errors: List[str]
+
+
+class ScanDirectoryResponse(BaseModel):
+    status: str
+    directory: str
+    stats: Dict[str, Any]
+    files: List[FileMetadata]
+    total_files_found: int
+
+
+@router.post("/scan-directory", response_model=ScanDirectoryResponse)
 @handle_errors(operation_name="scan_directory")
 async def scan_directory(
     directory_path: str,
     recursive: bool = True,
     background_tasks: BackgroundTasks = BackgroundTasks(),
+    file_discovery: FileDiscovery = Depends(get_file_discovery),
 ):
     """Scan a directory for job description files."""
     try:
         data_path = Path(directory_path)
         if not data_path.exists():
             raise HTTPException(status_code=400, detail="Directory does not exist")
-
-        # Initialize file discovery
-        file_discovery = FileDiscovery(data_path)
 
         # Scan directory
         files_metadata = file_discovery.scan_directory(recursive=recursive)
@@ -78,13 +124,29 @@ async def scan_directory(
         raise HTTPException(status_code=500, detail=f"Scan failed: {str(e)}")
 
 
-@router.post("/process-file")
+class ProcessSingleFileResponse(BaseModel):
+    status: str
+    file_path: str
+    job_id: Optional[int]
+    saved_to_database: bool
+    warnings: Optional[List[str]]
+    metadata: Dict[str, Any]
+    processed_content: Dict[str, Any]
+
+
+@router.post("/process-file", response_model=ProcessSingleFileResponse)
 @handle_errors(operation_name="process_single_file")
 @retry_on_failure(max_retries=2, base_delay=1.0)
 async def process_single_file(
     file_path: str,
     save_to_db: bool = False,
     db: AsyncSession = Depends(get_async_session),
+    file_discovery: FileDiscovery = Depends(get_file_discovery),
+    content_processor: ContentProcessor = Depends(get_content_processor),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    skill_extraction_service: SkillExtractionService = Depends(
+        get_skill_extraction_service
+    ),
 ):
     """Process a single job description file and optionally save to database."""
     # Debug endpoint execution
@@ -92,10 +154,6 @@ async def process_single_file(
         file_path_obj = Path(file_path)
         if not file_path_obj.exists():
             raise HTTPException(status_code=400, detail="File does not exist")
-
-        # Initialize processors
-        file_discovery = FileDiscovery(file_path_obj.parent)
-        content_processor = ContentProcessor("")
 
         # Extract file metadata
         file_metadata = file_discovery._extract_file_metadata(file_path_obj)
@@ -382,8 +440,6 @@ async def process_single_file(
                 # Generate embeddings for the content chunks (done after commit to have chunk IDs)
                 if chunks:
                     try:
-                        from ...services.embedding_service import embedding_service
-
                         logger.info(
                             "Starting embedding generation for content chunks",
                             chunk_count=len(chunks),
@@ -432,10 +488,6 @@ async def process_single_file(
 
                 # Extract skills from job description (done after commit to have job ID)
                 try:
-                    from ...services.skill_extraction_service import (
-                        skill_extraction_service,
-                    )
-
                     logger.info(
                         "Starting skill extraction from job description",
                         job_id=job_id,
@@ -445,7 +497,6 @@ async def process_single_file(
                     extracted_skills = await skill_extraction_service.extract_and_save_skills(
                         job_id=int(job_id),
                         job_text=raw_content,
-                        db=db,
                         confidence_threshold=0.5,  # Only include skills with 50%+ confidence
                     )
 
@@ -471,35 +522,6 @@ async def process_single_file(
 
         logger.info("About to generate response")
 
-        # Safe function for response serialization
-        def safe_response_str(value):
-            logger.info(
-                "safe_response_str called",
-                value_type=type(value).__name__,
-                value_preview=str(value)[:100],
-            )
-            if value is None:
-                return None
-            elif isinstance(value, str):
-                return value
-            elif isinstance(value, dict):
-                # Handle dictionary objects by returning a string representation or None
-                logger.warning(
-                    "Dictionary passed to safe_response_str", dict_content=value
-                )
-                return str(value) if value else None
-            else:
-                # Convert other types to string safely
-                try:
-                    return str(value)
-                except Exception as e:
-                    logger.error(
-                        "Failed to convert value to string",
-                        value_type=type(value).__name__,
-                        error=str(e),
-                    )
-                    return None
-
         logger.info("Building response dictionary")
 
         try:
@@ -521,21 +543,11 @@ async def process_single_file(
                     "sections_found": len(processed_content.sections),
                     "sections": list(processed_content.sections.keys()),
                     "structured_fields": {
-                        "position_title": safe_response_str(
-                            processed_content.structured_fields.position_title
-                        ),
-                        "job_number": safe_response_str(
-                            processed_content.structured_fields.job_number
-                        ),
-                        "classification": safe_response_str(
-                            processed_content.structured_fields.classification
-                        ),
-                        "department": safe_response_str(
-                            processed_content.structured_fields.department
-                        ),
-                        "reports_to": safe_response_str(
-                            processed_content.structured_fields.reports_to
-                        ),
+                        "position_title": processed_content.structured_fields.position_title,
+                        "job_number": processed_content.structured_fields.job_number,
+                        "classification": processed_content.structured_fields.classification,
+                        "department": processed_content.structured_fields.department,
+                        "reports_to": processed_content.structured_fields.reports_to,
                     },
                     "chunks_generated": len(chunks),
                     "processing_errors": processed_content.processing_errors,
@@ -551,14 +563,36 @@ async def process_single_file(
         raise HTTPException(status_code=500, detail=f"Processing failed: {str(e)}")
 
 
-async def process_file_in_background(file_path: str, db: AsyncSession):
+async def process_file_in_background(
+    file_path: str,
+    db: AsyncSession,
+    file_discovery: FileDiscovery,
+    content_processor: ContentProcessor,
+    embedding_service: EmbeddingService,
+    skill_extraction_service: SkillExtractionService,
+):
     try:
-        await process_single_file(file_path, save_to_db=True, db=db)
+        await process_single_file(
+            file_path,
+            save_to_db=True,
+            db=db,
+            file_discovery=file_discovery,
+            content_processor=content_processor,
+            embedding_service=embedding_service,
+            skill_extraction_service=skill_extraction_service,
+        )
     except Exception as e:
         logger.error(f"Failed to process file in background: {file_path}", error=str(e))
 
 
-@router.post("/batch-ingest")
+class BatchIngestResponse(BaseModel):
+    status: str
+    directory: str
+    files_to_process: int
+    message: str
+
+
+@router.post("/batch-ingest", response_model=BatchIngestResponse)
 @handle_errors(operation_name="batch_ingest_directory")
 @retry_on_failure(max_retries=2, base_delay=2.0)
 async def batch_ingest_directory(
@@ -567,6 +601,12 @@ async def batch_ingest_directory(
     max_files: Optional[int] = None,
     background_tasks: BackgroundTasks = BackgroundTasks(),
     db: AsyncSession = Depends(get_async_session),
+    file_discovery: FileDiscovery = Depends(get_file_discovery),
+    content_processor: ContentProcessor = Depends(get_content_processor),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    skill_extraction_service: SkillExtractionService = Depends(
+        get_skill_extraction_service
+    ),
 ):
     """Start batch ingestion of job description files from a directory."""
     try:
@@ -574,8 +614,6 @@ async def batch_ingest_directory(
         if not data_path.exists():
             raise HTTPException(status_code=400, detail="Directory does not exist")
 
-        # Scan directory first
-        file_discovery = FileDiscovery(data_path)
         files_metadata = file_discovery.scan_directory(recursive=recursive)
 
         # Filter valid files
@@ -592,7 +630,13 @@ async def batch_ingest_directory(
 
         for file_metadata in valid_files:
             background_tasks.add_task(
-                process_file_in_background, str(file_metadata.file_path), db
+                process_file_in_background,
+                str(file_metadata.file_path),
+                db,
+                file_discovery,
+                content_processor,
+                embedding_service,
+                skill_extraction_service,
             )
 
         logger.info(
@@ -613,13 +657,25 @@ async def batch_ingest_directory(
         raise HTTPException(status_code=500, detail=f"Batch ingestion failed: {str(e)}")
 
 
-@router.post("/upload")
+class UploadFileResponse(BaseModel):
+    status: str
+    filename: str
+    processing_result: ProcessSingleFileResponse
+
+
+@router.post("/upload", response_model=UploadFileResponse)
 @handle_errors(operation_name="upload_file")
 @retry_on_failure(max_retries=2, base_delay=1.0)
 async def upload_file(
     file: UploadFile = File(...),
     background_tasks: BackgroundTasks = BackgroundTasks(),
     db: AsyncSession = Depends(get_async_session),
+    file_discovery: FileDiscovery = Depends(get_file_discovery),
+    content_processor: ContentProcessor = Depends(get_content_processor),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    skill_extraction_service: SkillExtractionService = Depends(
+        get_skill_extraction_service
+    ),
 ):
     """Upload and process a single job description file."""
     try:
@@ -658,7 +714,13 @@ async def upload_file(
 
             # Process the uploaded file and save to database
             result = await process_single_file(
-                str(temp_file_path), save_to_db=True, db=db
+                str(temp_file_path),
+                save_to_db=True,
+                db=db,
+                file_discovery=file_discovery,
+                content_processor=content_processor,
+                embedding_service=embedding_service,
+                skill_extraction_service=skill_extraction_service,
             )
 
             return {
@@ -680,7 +742,19 @@ async def upload_file(
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
 
-@router.get("/stats")
+class IngestionStatsResponse(BaseModel):
+    total_jobs: int
+    by_classification: Dict[str, int]
+    by_language: Dict[str, int]
+    processing_status: Dict[str, int]
+    embedding_stats: Dict[str, Any]
+    content_quality: Dict[str, Any]
+    section_distribution: Dict[str, int]
+    recent_activity: Dict[str, Any]
+    last_updated: Optional[str]
+
+
+@router.get("/stats", response_model=IngestionStatsResponse)
 @handle_errors(operation_name="get_ingestion_stats")
 async def get_ingestion_stats(db: AsyncSession = Depends(get_async_session)):
     """Get comprehensive ingestion statistics."""
@@ -822,13 +896,18 @@ async def get_ingestion_stats(db: AsyncSession = Depends(get_async_session)):
         )
 
 
-@router.get("/task-stats")
+class TaskStatsResponse(BaseModel):
+    status: str
+    task_stats: Dict[str, Any]
+    timestamp: str
+    error: Optional[str] = None
+
+
+@router.get("/task-stats", response_model=TaskStatsResponse)
 @handle_errors(operation_name="get_task_stats")
 async def get_task_stats():
     """Get background task processing statistics."""
     try:
-        from ...tasks.celery_app import celery_app
-
         # Get active tasks
         inspect = celery_app.control.inspect()
 
@@ -919,12 +998,20 @@ async def get_task_stats():
         raise HTTPException(status_code=500, detail="Failed to retrieve statistics")
 
 
-@router.post("/generate-embeddings")
+class GenerateEmbeddingsResponse(BaseModel):
+    status: str
+    message: str
+    chunks_to_process: Optional[int]
+    force_regenerate: Optional[bool]
+
+
+@router.post("/generate-embeddings", response_model=GenerateEmbeddingsResponse)
 async def generate_embeddings_for_existing_jobs(
     background_tasks: BackgroundTasks = BackgroundTasks(),
     force_regenerate: bool = False,
     job_ids: Optional[List[int]] = None,
     db: AsyncSession = Depends(get_async_session),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
 ):
     """Generate embeddings for existing jobs that don't have embeddings."""
     try:
@@ -957,6 +1044,7 @@ async def generate_embeddings_for_existing_jobs(
             list(chunks_without_embeddings),
             force_regenerate,
             db,
+            embedding_service,
         )
 
         return {
@@ -974,12 +1062,13 @@ async def generate_embeddings_for_existing_jobs(
 
 
 async def _generate_embeddings_background_task(
-    chunks: List[ContentChunk], force_regenerate: bool, db: AsyncSession
+    chunks: List[ContentChunk],
+    force_regenerate: bool,
+    db: AsyncSession,
+    embedding_service: EmbeddingService,
 ):
     """Background task to generate embeddings for content chunks."""
     try:
-        from ...services.embedding_service import embedding_service
-
         logger.info(
             f"Starting background embedding generation for {len(chunks)} chunks"
         )
@@ -1036,7 +1125,18 @@ async def _generate_embeddings_background_task(
         await db.rollback()
 
 
-@router.get("/resilience-status")
+class ResilienceStatusResponse(BaseModel):
+    status: str
+    overall_health: str
+    degraded_services: List[str]
+    circuit_breakers: Dict[str, Any]
+    health_indicators: Dict[str, Any]
+    timestamp: str
+    recommendations: List[str]
+    error: Optional[str] = None
+
+
+@router.get("/resilience-status", response_model=ResilienceStatusResponse)
 async def get_resilience_status():
     """Get system resilience and circuit breaker status."""
     try:
@@ -1074,6 +1174,38 @@ async def get_resilience_status():
 
         overall_status = "healthy" if not degraded_services else "degraded"
 
+        def _get_health_recommendations(health_indicators: Dict[str, Any]) -> List[str]:
+            """Generate health recommendations based on current system state."""
+            recommendations = []
+
+            for service, info in health_indicators.items():
+                if info["status"] == "degraded":
+                    circuit_info = info.get("circuit_breaker", {})
+                    state = circuit_info.get("state", "unknown")
+
+                    if state == "open":
+                        recommendations.append(
+                            f"{service} service is currently unavailable. "
+                            f"Circuit breaker will retry in {circuit_info.get('recovery_timeout', 'unknown')} seconds."
+                        )
+                    elif state == "half_open":
+                        recommendations.append(
+                            f"{service} service is being tested for recovery. "
+                            "Monitor for successful operations."
+                        )
+
+                    failure_rate = circuit_info.get("failure_rate", 0)
+                    if failure_rate > 0.5:
+                        recommendations.append(
+                            f"{service} service has high failure rate ({failure_rate:.2%}). "
+                            "Consider investigating underlying issues."
+                        )
+
+            if not recommendations:
+                recommendations.append("All services are operating normally.")
+
+            return recommendations
+
         return {
             "status": "success",
             "overall_health": overall_status,
@@ -1083,50 +1215,28 @@ async def get_resilience_status():
             "timestamp": datetime.now().isoformat(),
             "recommendations": _get_health_recommendations(health_indicators),
         }
-
     except Exception as e:
-        logger.error("Failed to get resilience status", error=str(e))
+        logger.error(f"Error getting resilience status: {e}")
         return {
             "status": "error",
-            "error": str(e),
+            "overall_health": "unknown",
+            "degraded_services": [],
+            "circuit_breakers": {},
+            "health_indicators": {},
             "timestamp": datetime.now().isoformat(),
+            "recommendations": ["Failed to retrieve system resilience status"],
+            "error": str(e),
         }
 
 
-def _get_health_recommendations(health_indicators: Dict[str, Any]) -> List[str]:
-    """Generate health recommendations based on current system state."""
-    recommendations = []
-
-    for service, info in health_indicators.items():
-        if info["status"] == "degraded":
-            circuit_info = info.get("circuit_breaker", {})
-            state = circuit_info.get("state", "unknown")
-
-            if state == "open":
-                recommendations.append(
-                    f"{service} service is currently unavailable. "
-                    f"Circuit breaker will retry in {circuit_info.get('recovery_timeout', 'unknown')} seconds."
-                )
-            elif state == "half_open":
-                recommendations.append(
-                    f"{service} service is being tested for recovery. "
-                    "Monitor for successful operations."
-                )
-
-            failure_rate = circuit_info.get("failure_rate", 0)
-            if failure_rate > 0.5:
-                recommendations.append(
-                    f"{service} service has high failure rate ({failure_rate:.2%}). "
-                    "Consider investigating underlying issues."
-                )
-
-    if not recommendations:
-        recommendations.append("All services are operating normally.")
-
-    return recommendations
+class ResetCircuitBreakersResponse(BaseModel):
+    status: str
+    message: str
+    timestamp: str
+    available_services: Optional[List[str]] = None
 
 
-@router.post("/reset-circuit-breakers")
+@router.post("/reset-circuit-breakers", response_model=ResetCircuitBreakersResponse)
 async def reset_circuit_breakers(service_name: Optional[str] = None):
     """Reset circuit breakers to allow recovery testing."""
     try:

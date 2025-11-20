@@ -7,9 +7,9 @@ registration, session management, and user profile operations.
 
 from datetime import timedelta
 from typing import Optional, Any
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 from ...auth.dependencies import (
     get_user_service,
@@ -25,9 +25,7 @@ from ...auth.service import (
     create_access_token,
 )
 from ...auth.models import User as AuthUser
-from ...database.models import User as DBUser
 from ...utils.logging import get_logger
-from typing import Union
 
 logger = get_logger(__name__)
 
@@ -36,6 +34,8 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 
 # Pydantic models for request/response
 class UserCreate(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     username: str = Field(..., min_length=3, max_length=50)
     email: str
     password: str = Field(..., min_length=8)
@@ -48,6 +48,8 @@ class UserCreate(BaseModel):
 
 
 class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     username: str
     email: str
@@ -62,55 +64,26 @@ class UserResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_user(cls, user: Union[AuthUser, DBUser]) -> "UserResponse":
-        # Cast Column types to Python types for mypy compliance
+    def from_user(cls, user: AuthUser) -> "UserResponse":
         return cls(
-            id=int(user.id) if not isinstance(user.id, int) else user.id,
-            username=str(user.username)
-            if not isinstance(user.username, str)
-            else user.username,
-            email=str(user.email) if not isinstance(user.email, str) else user.email,
-            first_name=(
-                str(user.first_name)
-                if not isinstance(user.first_name, str)
-                else user.first_name
-            )
-            if user.first_name
-            else None,
-            last_name=(
-                str(user.last_name)
-                if not isinstance(user.last_name, str)
-                else user.last_name
-            )
-            if user.last_name
-            else None,
-            role=str(user.role) if not isinstance(user.role, str) else user.role,
-            department=(
-                str(user.department)
-                if not isinstance(user.department, str)
-                else user.department
-            )
-            if user.department
-            else None,
-            security_clearance=(
-                str(user.security_clearance)
-                if not isinstance(user.security_clearance, str)
-                else user.security_clearance
-            )
-            if user.security_clearance
-            else None,
-            preferred_language=str(user.preferred_language)
-            if not isinstance(user.preferred_language, str)
-            else user.preferred_language,
-            is_active=bool(user.is_active)
-            if not isinstance(user.is_active, bool)
-            else user.is_active,
+            id=user.id,
+            username=user.username,
+            email=user.email,
+            first_name=user.first_name,
+            last_name=user.last_name,
+            role=user.role,
+            department=user.department,
+            security_clearance=user.security_clearance,
+            preferred_language=user.preferred_language,
+            is_active=user.is_active,
             last_login=user.last_login.isoformat() if user.last_login else None,
             created_at=user.created_at.isoformat(),
         )
 
 
 class TokenResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     access_token: str
     token_type: str
     expires_in: int
@@ -118,11 +91,15 @@ class TokenResponse(BaseModel):
 
 
 class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     current_password: str
     new_password: str = Field(..., min_length=8)
 
 
 class UserUpdateRequest(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     first_name: Optional[str] = Field(None, max_length=100)
     last_name: Optional[str] = Field(None, max_length=100)
     email: Optional[str] = None
@@ -131,6 +108,8 @@ class UserUpdateRequest(BaseModel):
 
 
 class PreferenceRequest(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     key: str = Field(..., max_length=100)
     value: Any
 
@@ -167,10 +146,19 @@ async def register_user(
 
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error registering user: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to register user",
+        )
 
 
 @router.post("/login", response_model=TokenResponse)
 async def login_user(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     user_service: UserService = Depends(get_user_service),
     session_service: SessionService = Depends(get_session_service),
@@ -207,8 +195,8 @@ async def login_user(
     )
 
     # Create session for longer-term authentication
-    ip_address = None  # Could be extracted from Request if needed
-    user_agent = None  # Could be extracted from Request if needed
+    ip_address = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
 
     _ = await session_service.create_session(
         user_id=int(user.id), ip_address=ip_address, user_agent=user_agent
@@ -228,11 +216,13 @@ async def login_user(
 async def logout_user(
     current_user: CurrentUser,
     session_service: SessionService = Depends(get_session_service),
+    request: Request = None,
 ):
     """Logout current user and invalidate sessions."""
-    # Note: In a full implementation, we'd need to track which session token
-    # was used for this request to invalidate it specifically.
-    # For now, we'll implement a basic logout confirmation.
+    if request:
+        session_id = request.headers.get("x-session-id")
+        if session_id:
+            await session_service.invalidate_session(session_id)
 
     logger.info(f"User logged out: {current_user.username}")
     return {"message": "Successfully logged out"}
@@ -268,8 +258,14 @@ async def update_current_user(
         logger.info(f"User profile updated: {current_user.username}")
         return UserResponse.from_user(updated_user)
 
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        logger.error(f"Error updating user profile: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update user profile",
+        )
 
 
 @router.post("/change-password")
@@ -391,9 +387,14 @@ async def auth_status(current_user: OptionalCurrentUser):
 
 @router.post("/cleanup-sessions")
 async def cleanup_expired_sessions(
+    current_user: CurrentUser,
     session_service: SessionService = Depends(get_session_service),
 ):
     """Clean up expired sessions (admin operation)."""
-    # Note: In production, this should require admin privileges
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins can perform this action",
+        )
     count = await session_service.cleanup_expired_sessions()
     return {"message": f"Cleaned up {count} expired sessions"}
