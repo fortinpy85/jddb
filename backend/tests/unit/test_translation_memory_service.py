@@ -27,6 +27,8 @@ def mock_db():
     db.refresh = AsyncMock()
     db.execute = AsyncMock()
     db.scalar = AsyncMock()
+    db.flush = AsyncMock()
+    db.rollback = AsyncMock()
     return db
 
 
@@ -102,7 +104,7 @@ async def test_create_project_minimal(tm_service, mock_db):
 async def test_add_translation(tm_service, mock_db):
     """Test adding translation to memory."""
     with patch.object(
-        tm_service.embedding_service, "get_embedding", new_callable=AsyncMock
+        tm_service.embedding_service, "generate_embedding", new_callable=AsyncMock
     ) as mock_embed:
         mock_embed.return_value = [0.1] * 1536
 
@@ -136,7 +138,7 @@ async def test_search_similar_translations(tm_service, mock_db, sample_translati
     mock_db.execute.return_value = mock_result
 
     with patch.object(
-        tm_service.embedding_service, "get_embedding", new_callable=AsyncMock
+        tm_service.embedding_service, "generate_embedding", new_callable=AsyncMock
     ) as mock_embed:
         mock_embed.return_value = [0.1] * 1536
 
