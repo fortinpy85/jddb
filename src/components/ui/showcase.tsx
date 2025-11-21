@@ -6,9 +6,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { ContentSection } from "@/components/layout/JDDBLayout";
 import {
   LoadingState,
@@ -16,43 +15,22 @@ import {
   StatusIndicator,
 } from "@/components/ui/states";
 import EmptyState from "@/components/ui/empty-state";
-import {
-  FadeTransition,
-  StaggerAnimation,
-  HoverTransition,
-} from "@/components/ui/transitions";
+import { FadeTransition, StaggerAnimation } from "@/components/ui/transitions";
 import {
   EnhancedCard,
   FeatureCard,
   MetricCard,
 } from "@/components/ui/enhanced-card";
-import {
-  EnhancedNavigation,
-  EnhancedBreadcrumb,
-} from "@/components/ui/enhanced-navigation";
-import {
-  EnhancedSearch,
-  EnhancedFileUpload,
-  EnhancedInput,
-} from "@/components/ui/enhanced-forms";
-import { ActionButton, StatsCard } from "@/components/ui/design-system";
-import { cn } from "@/lib/utils";
+import { ActionButton } from "@/components/ui/design-system";
 import {
   Database,
   CheckCircle,
-  AlertCircle,
-  Clock,
   BarChart3,
-  FileText,
   Upload,
   Search,
-  Edit3,
   GitCompare,
   Activity,
   Palette,
-  Star,
-  TrendingUp,
-  Users,
   Zap,
   Shield,
   Smartphone,

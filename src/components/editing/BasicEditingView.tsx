@@ -31,7 +31,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
-import { LoadingState, ErrorState } from "@/components/ui/states";
+import { LoadingState } from "@/components/ui/states";
 
 interface BasicEditingViewProps {
   jobId?: number;
@@ -67,7 +67,7 @@ export function BasicEditingView({
   className,
   onUnsavedChangesChange,
 }: BasicEditingViewProps) {
-  const [loading, setLoading] = useState(false);
+  const [loading, _setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [showPropertiesPanel, setShowPropertiesPanel] = useState(true);
@@ -180,7 +180,7 @@ export function BasicEditingView({
         type: "success",
       });
       setHasUnsavedChanges(false);
-    } catch (error) {
+    } catch {
       addToast({
         title: "Save Failed",
         description: "Failed to save changes. Please try again.",

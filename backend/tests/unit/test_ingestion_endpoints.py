@@ -89,6 +89,14 @@ def sample_processed_content():
     return MockProcessedContent()
 
 
+@pytest.fixture
+def mock_skill_extraction_service():
+    with patch("jd_ingestion.api.endpoints.ingestion.SkillExtractionService") as mock:
+        mock_instance = mock.return_value
+        mock_instance.extract_and_save_skills = AsyncMock(return_value=[])
+        yield mock
+
+
 class TestScanDirectoryEndpoint:
     """Test scan directory endpoint."""
 
@@ -159,6 +167,7 @@ class TestProcessFileEndpoint:
     """Test process file endpoint."""
 
     @pytest.mark.asyncio
+    @patch("jd_ingestion.api.endpoints.ingestion.SkillExtractionService")
     @patch("jd_ingestion.api.endpoints.ingestion.ContentProcessor")
     @patch("jd_ingestion.api.endpoints.ingestion.FileDiscovery")
     @patch("builtins.open", create=True)
@@ -167,6 +176,7 @@ class TestProcessFileEndpoint:
         mock_open,
         mock_file_discovery_class,
         mock_content_processor_class,
+        mock_skill_extraction_service_class,
         sample_file_metadata,
         sample_processed_content,
     ):
@@ -187,6 +197,13 @@ class TestProcessFileEndpoint:
         mock_processor.chunk_content.return_value = ["chunk1", "chunk2"]
         mock_content_processor_class.return_value = mock_processor
 
+        # Mock SkillExtractionService
+        mock_skill_extraction_service = Mock()
+        mock_skill_extraction_service.extract_and_save_skills = AsyncMock(
+            return_value=[]
+        )
+        mock_skill_extraction_service_class.return_value = mock_skill_extraction_service
+
         with patch("pathlib.Path.exists", return_value=True):
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://test"
@@ -196,11 +213,11 @@ class TestProcessFileEndpoint:
                     params={"file_path": "/test/file.txt", "save_to_db": False},
                 )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "success"
-        assert data["file_path"] == "/test/file.txt"
-        assert data["processed_content"]["chunks_generated"] == 2
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "success"
+            assert data["file_path"] == "/test/file.txt"
+            assert data["processed_content"]["chunks_generated"] == 2
 
     @pytest.mark.asyncio
     async def test_process_file_nonexistent(self):
@@ -216,6 +233,7 @@ class TestProcessFileEndpoint:
         assert "File does not exist" in response.json()["detail"]
 
     @pytest.mark.asyncio
+    @patch("jd_ingestion.api.endpoints.ingestion.SkillExtractionService")
     @patch("jd_ingestion.api.endpoints.ingestion.ContentProcessor")
     @patch("jd_ingestion.api.endpoints.ingestion.FileDiscovery")
     @patch("jd_ingestion.api.endpoints.ingestion.embedding_service")
@@ -226,6 +244,7 @@ class TestProcessFileEndpoint:
         mock_embedding_service,
         mock_file_discovery_class,
         mock_content_processor_class,
+        mock_skill_extraction_service,
         sample_file_metadata,
         sample_processed_content,
     ):
@@ -245,6 +264,12 @@ class TestProcessFileEndpoint:
         mock_embedding_service.generate_embeddings_batch = AsyncMock(
             return_value=[[0.1, 0.2], [0.3, 0.4]]
         )
+
+        mock_skill_extraction_service = Mock()
+        mock_skill_extraction_service.extract_and_save_skills = AsyncMock(
+            return_value=[]
+        )
+        mock_skill_extraction_service_class.return_value = mock_skill_extraction_service
 
         with patch("pathlib.Path.exists", return_value=True):
             with patch(
@@ -280,12 +305,14 @@ class TestProcessFileEndpoint:
         assert data["saved_to_database"] is True
 
     @pytest.mark.asyncio
+    @patch("jd_ingestion.api.endpoints.ingestion.SkillExtractionService")
     @patch("jd_ingestion.api.endpoints.ingestion.Document")
     @patch("jd_ingestion.api.endpoints.ingestion.FileDiscovery")
     async def test_process_docx_file(
         self,
         mock_file_discovery_class,
         mock_document_class,
+        mock_skill_extraction_service,
         sample_file_metadata,
     ):
         """Test processing .docx file."""
@@ -300,6 +327,13 @@ class TestProcessFileEndpoint:
         mock_discovery = Mock()
         mock_discovery._extract_file_metadata.return_value = sample_file_metadata
         mock_file_discovery_class.return_value = mock_discovery
+
+        # Mock SkillExtractionService
+        mock_skill_extraction_service = Mock()
+        mock_skill_extraction_service.extract_and_save_skills = AsyncMock(
+            return_value=[]
+        )
+        mock_skill_extraction_service_class.return_value = mock_skill_extraction_service
 
         with patch("pathlib.Path.exists", return_value=True):
             with patch(
@@ -319,7 +353,10 @@ class TestProcessFileEndpoint:
     @pytest.mark.asyncio
     @patch("jd_ingestion.api.endpoints.ingestion.FileDiscovery")
     async def test_process_pdf_file_not_implemented(
-        self, mock_file_discovery_class, sample_file_metadata
+        self,
+        mock_file_discovery_class,
+        mock_skill_extraction_service,
+        sample_file_metadata,
     ):
         """Test processing .pdf file (not yet implemented)."""
         mock_discovery = Mock()
@@ -353,7 +390,10 @@ class TestBatchIngestEndpoint:
     @pytest.mark.asyncio
     @patch("jd_ingestion.api.endpoints.ingestion.FileDiscovery")
     async def test_batch_ingest_success(
-        self, mock_file_discovery_class, sample_file_metadata
+        self,
+        mock_file_discovery_class,
+        mock_skill_extraction_service,
+        sample_file_metadata,
     ):
         """Test successful batch ingestion."""
         mock_discovery = Mock()
@@ -380,7 +420,9 @@ class TestBatchIngestEndpoint:
 
     @pytest.mark.asyncio
     @patch("jd_ingestion.api.endpoints.ingestion.FileDiscovery")
-    async def test_batch_ingest_no_valid_files(self, mock_file_discovery_class):
+    async def test_batch_ingest_no_valid_files(
+        self, mock_file_discovery_class, mock_skill_extraction_service
+    ):
         """Test batch ingestion with no valid files."""
         invalid_metadata = Mock()
         invalid_metadata.is_valid = False
@@ -421,7 +463,9 @@ class TestUploadFileEndpoint:
     @pytest.mark.asyncio
     @patch("jd_ingestion.api.endpoints.ingestion.process_single_file")
     @patch("jd_ingestion.api.endpoints.ingestion.settings")
-    async def test_upload_file_success(self, mock_settings, mock_process_file):
+    async def test_upload_file_success(
+        self, mock_settings, mock_process_file, mock_skill_extraction_service
+    ):
         """Test successful file upload."""
         # Mock settings
         mock_settings.supported_extensions_list = [".txt", ".docx", ".pdf"]
@@ -473,7 +517,9 @@ class TestUploadFileEndpoint:
 
     @pytest.mark.asyncio
     @patch("jd_ingestion.api.endpoints.ingestion.settings")
-    async def test_upload_file_unsupported_extension(self, mock_settings):
+    async def test_upload_file_unsupported_extension(
+        self, mock_settings, mock_skill_extraction_service
+    ):
         """Test upload with unsupported file extension."""
         mock_settings.supported_extensions_list = [".txt"]
 
@@ -865,7 +911,7 @@ class TestIngestionEndpointsEdgeCases:
         assert response.status_code == 500
 
     @pytest.mark.asyncio
-    async def test_invalid_file_paths(self):
+    async def test_invalid_file_paths(self, mock_skill_extraction_service):
         """Test endpoints with invalid file paths."""
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -885,7 +931,10 @@ class TestIngestionEndpointsEdgeCases:
     @pytest.mark.asyncio
     @patch("jd_ingestion.api.endpoints.ingestion.FileDiscovery")
     async def test_file_processing_with_encoding_error(
-        self, mock_file_discovery_class, sample_file_metadata
+        self,
+        mock_file_discovery_class,
+        mock_skill_extraction_service,
+        sample_file_metadata,
     ):
         """Test file processing with encoding errors."""
         mock_discovery = Mock()

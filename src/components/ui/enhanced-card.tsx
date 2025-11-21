@@ -6,11 +6,10 @@
 "use client";
 
 import React from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { ChevronRight, ExternalLink, MoreVertical } from "lucide-react";
+import { ChevronRight, ExternalLink } from "lucide-react";
 
 interface EnhancedCardProps {
   title?: string;

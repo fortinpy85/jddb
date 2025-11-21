@@ -74,7 +74,7 @@ export function BiasDetector({
   onReplace,
   onIgnore,
   enabled = true,
-  compact = false,
+  compact: _compact = false,
   className = "",
 }: BiasDetectorProps) {
   const [selectedTypes, setSelectedTypes] = useState<string[]>([

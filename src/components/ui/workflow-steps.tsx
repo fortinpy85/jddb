@@ -2,7 +2,7 @@
 
 import React from "react";
 import { cn } from "@/lib/utils";
-import { CheckCircle, Circle, Clock } from "lucide-react";
+import { CheckCircle, Clock } from "lucide-react";
 
 export interface WorkflowStep {
   id: string;

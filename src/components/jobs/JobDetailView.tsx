@@ -34,10 +34,7 @@ import {
   Archive,
   FileText,
   Calendar,
-  User,
   Building,
-  DollarSign,
-  AlertCircle,
   MoreVertical,
   Trash2,
   Share2,
@@ -88,7 +85,6 @@ function JobDetailView({
 
   // WORKAROUND for Bun v1.2.23 bundler bug that breaks closures
   // Store t as a const to prevent closure issues - use directly, no wrapper
-  const translate = t;
 
   // Load job details
   useEffect(() => {
@@ -650,10 +646,10 @@ interface JobSectionCardProps {
   className?: string;
 }
 
-function JobSectionCard({
+function _JobSectionCard({
   title,
   content,
-  jobNumber,
+  jobNumber: _jobNumber,
   classification,
   onContentUpdate,
   className,

@@ -65,12 +65,12 @@ class LightcastClient:
 
     def __init__(self):
         """Initialize the Lightcast API client."""
-        self.client_id = settings.lightcast_client_id
-        self.client_secret = settings.lightcast_client_secret
-        self.scope = settings.lightcast_scope
-        self.base_url = settings.lightcast_api_base_url
-        self.timeout = settings.lightcast_request_timeout
-        self.max_retries = settings.lightcast_max_retries
+        self.client_id = settings.lightcast.client_id
+        self.client_secret = settings.lightcast.client_secret
+        self.scope = settings.lightcast.scope
+        self.base_url = settings.lightcast.api_base_url
+        self.timeout = settings.lightcast.request_timeout
+        self.max_retries = settings.lightcast.max_retries
 
         self._token: Optional[LightcastAuthToken] = None
         self._http_client: Optional[httpx.AsyncClient] = None
@@ -78,6 +78,7 @@ class LightcastClient:
         # API endpoints
         self.auth_url = f"{self.base_url}/connect/token"
         self.skills_api_base = "https://emsiservices.com/skills"
+        self.titles_api_base = "https://emsiservices.com/titles"
 
     async def _get_http_client(self) -> httpx.AsyncClient:
         """Get or create the HTTP client."""
@@ -355,33 +356,72 @@ class LightcastClient:
         self,
         job_description_text: str,
         limit: int = 5,
+        version: str = "latest",
     ) -> List[Dict[str, Any]]:
         """
         Get standardized job title suggestions based on job description text.
 
-        Note: This is a placeholder. The actual endpoint may differ based on
-        your Lightcast subscription and available APIs.
+        Uses the Lightcast Titles API to normalize job titles and provide
+        O*NET-SOC code mappings with confidence scores.
 
         Args:
             job_description_text: The job description text
             limit: Maximum number of suggestions to return
+            version: API version to use (default: "latest")
 
         Returns:
-            List[Dict]: List of standardized title suggestions
+            List[Dict]: List of standardized title suggestions with format:
+                {
+                    "id": str,  # O*NET-SOC code
+                    "title": str,  # Normalized job title
+                    "confidence": float,  # Confidence score (0.0-1.0)
+                    "description": str,  # Job title description (optional)
+                }
 
         Raises:
-            NotImplementedError: Job title standardization endpoint not yet configured
+            httpx.HTTPError: If the API request fails
         """
-        # TODO: Implement based on available Lightcast Job Titles API
-        # This will depend on the specific Lightcast API subscription
-        logger.warning(
-            "Job title standardization not yet implemented. "
-            "Requires Lightcast Job Titles API access."
+        logger.info(
+            f"Standardizing job title from text (length: {len(job_description_text)} chars)"
         )
-        raise NotImplementedError(
-            "Job title standardization endpoint not configured. "
-            "Please verify Lightcast API subscription includes Job Titles API."
-        )
+
+        url = f"{self.titles_api_base}/versions/{version}/normalize"
+
+        payload = {
+            "text": job_description_text,
+            "limit": limit,
+        }
+
+        try:
+            response_data = await self._make_request(
+                "POST",
+                url,
+                json=payload,
+            )
+
+            # Parse response and extract standardized titles
+            suggestions = []
+            for item in response_data.get("data", []):
+                title_data = {
+                    "id": item.get("id", ""),
+                    "title": item.get("title", ""),
+                    "confidence": item.get("confidence", 0.0),
+                }
+                # Add optional fields if present
+                if "description" in item:
+                    title_data["description"] = item["description"]
+
+                suggestions.append(title_data)
+
+            # Limit results if needed
+            suggestions = suggestions[:limit]
+
+            logger.info(f"Found {len(suggestions)} standardized title suggestions")
+            return suggestions
+
+        except httpx.HTTPError as e:
+            logger.error(f"Failed to standardize job title: {e}")
+            raise
 
 
 # Singleton instance

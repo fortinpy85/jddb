@@ -29,9 +29,9 @@ class CacheService:
             self.redis_client = redis.from_url(
                 settings.redis_url,
                 decode_responses=True,
-                max_connections=settings.redis_max_connections,
-                retry_on_timeout=settings.redis_retry_on_timeout,
-                socket_keepalive=settings.redis_socket_keepalive,
+                max_connections=settings.redis.max_connections,
+                retry_on_timeout=settings.redis.retry_on_timeout,
+                socket_keepalive=settings.redis.socket_keepalive,
             )
             logger.info("Cache service initialized with Redis")
         except Exception as e:

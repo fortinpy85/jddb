@@ -24,9 +24,11 @@ def get_api_key(api_key_header: Optional[str] = Security(API_KEY_HEADER)) -> str
         f"get_api_key called. is_development: {settings.is_development}, api_key_header_present: {api_key_header is not None}"
     )
 
-    # In development, bypass authentication
-    if settings.is_development:
-        logger.info("Development mode: bypassing authentication")
+    # In development or test environment, bypass authentication
+    if settings.is_development or settings.environment == "test":
+        logger.info(
+            f"{settings.environment.capitalize()} mode: bypassing authentication"
+        )
         return "development_key"
 
     # In production, require valid API key

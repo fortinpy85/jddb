@@ -10,15 +10,7 @@ import React, { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { FilterBar, type FilterConfig } from "@/components/ui/filter-bar";
+import { FilterBar } from "@/components/ui/filter-bar";
 import {
   Dialog,
   DialogContent,
@@ -34,18 +26,13 @@ import { apiClient } from "@/lib/api";
 import type { JobDescription } from "@/lib/types";
 import {
   ChevronLeft,
-  GitCompare,
   GitMerge,
-  ArrowLeftRight,
   FileText,
   TrendingUp,
   TrendingDown,
   Minus,
-  CheckCircle,
-  XCircle,
-  AlertCircle,
 } from "lucide-react";
-import { LoadingState, ErrorState } from "@/components/ui/states";
+import { LoadingState } from "@/components/ui/states";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
 import { ErrorBoundaryWrapper } from "@/components/ui/error-boundary";

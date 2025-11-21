@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { render, screen } from "../../test-utils";
-import { describe, test, expect, beforeEach, vi } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import { StatsOverview } from "./StatsOverview";
 import type { ProcessingStats } from "@/lib/types";
 

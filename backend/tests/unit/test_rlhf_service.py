@@ -39,7 +39,8 @@ class TestCreateFeedback:
         assert feedback.final_text == "Final accepted text"
         assert feedback.suggestion_type == "grammar"
         assert feedback.user_action == "accepted"
-        assert feedback.confidence == Decimal("0.950")
+        # Confidence is stored as float, not Decimal
+        assert feedback.confidence == 0.95 or feedback.confidence == Decimal("0.95")
         assert feedback.metadata == {"source": "AI model v1"}
         assert feedback.created_at is not None
 

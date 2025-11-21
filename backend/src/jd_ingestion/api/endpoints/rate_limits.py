@@ -5,45 +5,42 @@ API endpoints for managing rate limits, cost optimization, and usage monitoring.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Dict, List, Any, Optional
 from datetime import datetime
 
 from ...database.connection import get_async_session
 from ...services.rate_limiting_service import (
-    rate_limiting_service,
+    RateLimitingService,
     RateLimitType,
     RateLimit,
 )
 from ...utils.logging import get_logger, PerformanceTimer
 
+
+async def get_rate_limiting_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> RateLimitingService:
+    return RateLimitingService()
+
+
 logger = get_logger(__name__)
 router = APIRouter()
 
 
-async def log_performance_metric(
-    metric_name: str, duration_ms: float, metadata: Optional[Dict[str, Any]] = None
-) -> None:
-    """
-    Log performance metric for monitoring.
-
-    This is a stub function for test compatibility.
-    Actual performance logging is handled by PerformanceTimer context manager.
-
-    Args:
-        metric_name: Name of the metric being logged
-        duration_ms: Duration in milliseconds
-        metadata: Optional metadata dictionary
-    """
-    logger.debug(
-        f"Performance metric: {metric_name} took {duration_ms}ms",
-        **(metadata or {}),
-    )
+class RateLimitStatusResponse(BaseModel):
+    service: str
+    usage_stats: Dict[str, Any]
+    token_buckets: Dict[str, Any]
+    recommended_delay_seconds: float
+    status_timestamp: str
 
 
-@router.get("/status/{service}")
+@router.get("/status/{service}", response_model=RateLimitStatusResponse)
 async def get_rate_limit_status(
-    service: str, db: AsyncSession = Depends(get_async_session)
+    service: str,
+    rate_limiting_service: RateLimitingService = Depends(get_rate_limiting_service),
 ) -> Dict[str, Any]:
     """
     Get current rate limit status for a service.
@@ -57,7 +54,7 @@ async def get_rate_limit_status(
                 )
 
             # Get usage stats
-            usage_stats = await rate_limiting_service.get_usage_stats(db, service, 24)
+            usage_stats = await rate_limiting_service.get_usage_stats(service, 24)
 
             # Get token bucket statuses
             bucket_statuses = {}
@@ -99,7 +96,18 @@ async def get_rate_limit_status(
         raise HTTPException(status_code=500, detail="Failed to get rate limit status")
 
 
-@router.post("/check/{service}")
+class RateLimitCheckResponse(BaseModel):
+    service: str
+    operation_type: str
+    is_allowed: bool
+    rate_limit_statuses: List[Dict[str, Any]]
+    recommended_delay_seconds: float
+    estimated_tokens: int
+    estimated_cost: float
+    check_timestamp: str
+
+
+@router.post("/check/{service}", response_model=RateLimitCheckResponse)
 async def check_rate_limit(
     service: str,
     operation_type: str = Query(..., description="Type of operation to check"),
@@ -108,7 +116,7 @@ async def check_rate_limit(
     ),
     estimated_cost: float = Query(0.0, ge=0, description="Estimated cost in USD"),
     user_id: Optional[str] = Query(None, description="User ID for tracking"),
-    db: AsyncSession = Depends(get_async_session),
+    rate_limiting_service: RateLimitingService = Depends(get_rate_limiting_service),
 ) -> Dict[str, Any]:
     """
     Check if a request would be within rate limits.
@@ -180,14 +188,23 @@ async def check_rate_limit(
         raise HTTPException(status_code=500, detail="Failed to check rate limit")
 
 
-@router.post("/record/{service}")
+class RecordUsageResponse(BaseModel):
+    service: str
+    operation_type: str
+    tokens_used: int
+    cost: float
+    recorded_at: str
+    status: str
+
+
+@router.post("/record/{service}", response_model=RecordUsageResponse)
 async def record_usage(
     service: str,
     operation_type: str = Query(..., description="Type of operation performed"),
     tokens_used: int = Query(1, ge=0, description="Actual tokens used"),
     cost: float = Query(0.0, ge=0, description="Actual cost in USD"),
     user_id: Optional[str] = Query(None, description="User ID for tracking"),
-    db: AsyncSession = Depends(get_async_session),
+    rate_limiting_service: RateLimitingService = Depends(get_rate_limiting_service),
 ) -> Dict[str, Any]:
     """
     Record actual API usage for rate limiting.
@@ -233,22 +250,33 @@ async def record_usage(
         raise HTTPException(status_code=500, detail="Failed to record usage")
 
 
-@router.get("/usage/{service}")
+class UsageStatisticsResponse(BaseModel):
+    service: str
+    period_hours: int
+    total_requests: int
+    total_tokens: int
+    total_cost: float
+    requests_per_hour: float
+    tokens_per_hour: float
+    cost_per_hour: float
+    top_operations: List[Dict[str, Any]]
+    top_users: List[Dict[str, Any]]
+
+
+@router.get("/usage/{service}", response_model=UsageStatisticsResponse)
 async def get_usage_statistics(
     service: str,
     period_hours: int = Query(
         24, ge=1, le=168, description="Period in hours (max 7 days)"
     ),
-    db: AsyncSession = Depends(get_async_session),
+    rate_limiting_service: RateLimitingService = Depends(get_rate_limiting_service),
 ) -> Dict[str, Any]:
     """
     Get detailed usage statistics for a service.
     """
     try:
         with PerformanceTimer("get_usage_statistics") as timer:
-            stats = await rate_limiting_service.get_usage_stats(
-                db, service, period_hours
-            )
+            stats = await rate_limiting_service.get_usage_stats(service, period_hours)
 
         # Log performance
         logger.debug(
@@ -269,9 +297,16 @@ async def get_usage_statistics(
         raise HTTPException(status_code=500, detail="Failed to get usage statistics")
 
 
-@router.get("/optimization/{service}")
+class CostOptimizationRecommendationsResponse(BaseModel):
+    recommendations: List[Dict[str, Any]]
+
+
+@router.get(
+    "/optimization/{service}", response_model=CostOptimizationRecommendationsResponse
+)
 async def get_cost_optimization_recommendations(
-    service: str = "openai", db: AsyncSession = Depends(get_async_session)
+    service: str = "openai",
+    rate_limiting_service: RateLimitingService = Depends(get_rate_limiting_service),
 ) -> List[Dict[str, Any]]:
     """
     Get cost optimization recommendations based on usage patterns.
@@ -280,7 +315,7 @@ async def get_cost_optimization_recommendations(
         with PerformanceTimer("get_cost_optimization") as timer:
             recommendations = (
                 await rate_limiting_service.get_cost_optimization_recommendations(
-                    db, service
+                    service
                 )
             )
 
@@ -309,11 +344,18 @@ async def get_cost_optimization_recommendations(
         )
 
 
-@router.put("/limits/{service}")
+class UpdateRateLimitsResponse(BaseModel):
+    service: str
+    updated_limits: Dict[str, Any]
+    updated_at: str
+    status: str
+
+
+@router.put("/limits/{service}", response_model=UpdateRateLimitsResponse)
 async def update_rate_limits(
     service: str,
     limits: Dict[str, Dict[str, Any]],
-    db: AsyncSession = Depends(get_async_session),
+    rate_limiting_service: RateLimitingService = Depends(get_rate_limiting_service),
 ) -> Dict[str, Any]:
     """
     Update rate limits for a service.
@@ -381,8 +423,19 @@ async def update_rate_limits(
         raise HTTPException(status_code=500, detail="Failed to update rate limits")
 
 
-@router.get("/services")
-async def list_services() -> List[Dict[str, Any]]:
+class ServiceInfo(BaseModel):
+    name: str
+    rate_limits: Dict[str, Any]
+
+
+class ListServicesResponse(BaseModel):
+    services: List[ServiceInfo]
+
+
+@router.get("/services", response_model=ListServicesResponse)
+async def list_services(
+    rate_limiting_service: RateLimitingService = Depends(get_rate_limiting_service),
+) -> Dict[str, Any]:
     """
     List all services with their configured rate limits.
     """
@@ -401,15 +454,25 @@ async def list_services() -> List[Dict[str, Any]]:
             services.append(service_info)
 
         logger.info("Listed rate-limited services", count=len(services))
-        return services
+        return {"services": services}
 
     except Exception as e:
         logger.error("Error listing services", error=str(e))
         raise HTTPException(status_code=500, detail="Failed to list services")
 
 
-@router.get("/health")
-async def health_check() -> Dict[str, Any]:
+class RateLimitHealthCheckResponse(BaseModel):
+    status: str
+    services_configured: int
+    token_buckets_active: int
+    timestamp: str
+    error: Optional[str] = None
+
+
+@router.get("/health", response_model=RateLimitHealthCheckResponse)
+async def health_check(
+    rate_limiting_service: RateLimitingService = Depends(get_rate_limiting_service),
+) -> Dict[str, Any]:
     """
     Health check endpoint for rate limiting service.
     """
@@ -431,6 +494,8 @@ async def health_check() -> Dict[str, Any]:
         logger.error("Rate limiting service health check failed", error=str(e))
         return {
             "status": "unhealthy",
+            "services_configured": 0,
+            "token_buckets_active": 0,
             "error": str(e),
             "timestamp": datetime.now().isoformat(),
         }

@@ -19,9 +19,7 @@ import {
   MoreVertical,
   Eye,
   Edit,
-  Trash2,
   FileText,
-  Users,
   TrendingUp,
   CheckCircle,
   Clock,
@@ -43,7 +41,7 @@ interface JobItem {
 }
 
 export const ModernDashboard: React.FC = () => {
-  const [selectedTab, setSelectedTab] = useState("dashboard");
+  const [_selectedTab, _setSelectedTab] = useState("dashboard");
   const [selectedJobs, setSelectedJobs] = useState<number[]>([]);
 
   // Mock data

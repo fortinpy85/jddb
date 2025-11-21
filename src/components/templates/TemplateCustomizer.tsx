@@ -88,7 +88,7 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
   const extractPlaceholders = () => {
     const extracted: PlaceholderValue[] = [];
 
-    Object.entries(template.sections).forEach(([sectionId, section]) => {
+    Object.entries(template.sections).forEach(([_sectionId, section]) => {
       if (section.placeholders && section.placeholders.length > 0) {
         section.placeholders.forEach((placeholder) => {
           extracted.push({

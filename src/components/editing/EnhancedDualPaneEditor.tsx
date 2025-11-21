@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
@@ -13,38 +12,23 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  WorkflowSteps,
-  TRANSLATION_WORKFLOW,
-} from "@/components/ui/workflow-steps";
-import { SidebarNav, TRANSLATION_NAV } from "@/components/ui/sidebar-nav";
-import {
   ArrowLeftRight,
-  Sparkles,
   Book,
-  ClipboardCopy,
   Share2,
   Languages,
   Copy,
-  RotateCcw,
   Settings,
-  Palette,
   FileText,
-  ChevronDown,
   Globe,
   Zap,
-  Users,
   Wifi,
   WifiOff,
 } from "lucide-react";
 import { useCollaborativeEditor } from "@/hooks/useCollaborativeEditor";
-import {
-  CollaboratorList,
-  type CollaboratorInfo,
-} from "@/components/collaboration/CollaboratorList";
+import { CollaboratorList } from "@/components/collaboration/CollaboratorList";
 import {
   TypingIndicator,
   useTypingIndicator,
-  type TypingUser,
 } from "@/components/collaboration/TypingIndicator";
 
 interface EnhancedDualPaneEditorProps {
@@ -70,13 +54,13 @@ export const EnhancedDualPaneEditor: React.FC<EnhancedDualPaneEditorProps> = ({
   initialRightContent = "",
   enableCollaboration = false,
   onContentChange,
-  onSave,
+  onSave: _onSave,
 }) => {
   const [leftPaneContent, setLeftPaneContent] =
     useState<string>(initialLeftContent);
   const [rightPaneContent, setRightPaneContent] =
     useState<string>(initialRightContent);
-  const [isSyncScroll, setIsSyncScroll] = useState(true);
+  const [isSyncScroll, _setIsSyncScroll] = useState(true);
   const [sourceLanguage, setSourceLanguage] = useState("en");
   const [targetLanguage, setTargetLanguage] = useState("fr");
   const [formality, setFormality] = useState("default");
@@ -85,7 +69,7 @@ export const EnhancedDualPaneEditor: React.FC<EnhancedDualPaneEditorProps> = ({
   const rightEditorRef = useRef<HTMLTextAreaElement>(null);
 
   // Typing indicator hook for current user
-  const { startTyping, stopTyping } = useTypingIndicator(
+  const { startTyping, stopTyping: _stopTyping } = useTypingIndicator(
     userId,
     (isTyping) => {
       // Send typing status to other collaborators via WebSocket

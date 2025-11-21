@@ -12,13 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...database.connection import get_async_session
 from ...services.bilingual_document_service import BilingualDocumentService
+from ...auth.dependencies import CurrentUser
+
+
+async def get_bilingual_document_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> BilingualDocumentService:
+    return BilingualDocumentService(db)
+
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/bilingual-documents", tags=["bilingual-documents"])
-
-# Initialize service
-bilingual_service = BilingualDocumentService()
 
 
 # Pydantic Models
@@ -43,10 +48,17 @@ class DocumentSaveRequest(BaseModel):
     segments: List[SegmentUpdate] = Field(..., description="Segments to save")
 
 
-@router.get("/{job_id}", response_model=Dict[str, Any])
+class BilingualDocumentResponse(BaseModel):
+    success: bool
+    document: Dict[str, Any]
+
+
+@router.get("/{job_id}", response_model=BilingualDocumentResponse)
 async def get_bilingual_document(
     job_id: int,
-    db: AsyncSession = Depends(get_async_session),
+    bilingual_service: BilingualDocumentService = Depends(
+        get_bilingual_document_service
+    ),
 ):
     """
     Get bilingual document with all segments and translation status.
@@ -59,7 +71,7 @@ async def get_bilingual_document(
         Bilingual document with segments and metadata
     """
     try:
-        document = await bilingual_service.get_bilingual_document(db, job_id)
+        document = await bilingual_service.get_bilingual_document(job_id)
         return {
             "success": True,
             "document": document,
@@ -72,14 +84,21 @@ async def get_bilingual_document(
         )
 
 
-@router.put("/{job_id}/segments/{segment_id}", response_model=Dict[str, Any])
+class UpdateSegmentResponse(BaseModel):
+    success: bool
+    segment: Dict[str, Any]
+
+
+@router.put("/{job_id}/segments/{segment_id}", response_model=UpdateSegmentResponse)
 async def update_segment(
     job_id: int,
     segment_id: str,
+    current_user: CurrentUser,
     language: str = Query(..., description="Language code (en or fr)"),
     content: str = Query(..., description="New content"),
-    user_id: Optional[str] = Query(None, description="User ID"),
-    db: AsyncSession = Depends(get_async_session),
+    bilingual_service: BilingualDocumentService = Depends(
+        get_bilingual_document_service
+    ),
 ):
     """
     Update a specific segment's content.
@@ -103,7 +122,7 @@ async def update_segment(
             )
 
         updated = await bilingual_service.update_segment(
-            db, job_id, segment_id, language, content, user_id
+            job_id, segment_id, language, content, str(current_user.id)
         )
 
         return {
@@ -120,13 +139,22 @@ async def update_segment(
         )
 
 
-@router.put("/{job_id}/segments/{segment_id}/status", response_model=Dict[str, Any])
+class UpdateSegmentStatusResponse(BaseModel):
+    success: bool
+    segment: Dict[str, Any]
+
+
+@router.put(
+    "/{job_id}/segments/{segment_id}/status", response_model=UpdateSegmentStatusResponse
+)
 async def update_segment_status(
     job_id: int,
     segment_id: str,
     request: SegmentStatusUpdate,
-    user_id: Optional[str] = Query(None, description="User ID"),
-    db: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser,
+    bilingual_service: BilingualDocumentService = Depends(
+        get_bilingual_document_service
+    ),
 ):
     """
     Update a segment's translation status.
@@ -149,7 +177,7 @@ async def update_segment_status(
             )
 
         updated = await bilingual_service.update_segment_status(
-            db, job_id, segment_id, request.status, user_id
+            job_id, segment_id, request.status, str(current_user.id)
         )
 
         return {
@@ -166,12 +194,19 @@ async def update_segment_status(
         )
 
 
-@router.post("/{job_id}/batch-status", response_model=Dict[str, Any])
+class BatchUpdateStatusResponse(BaseModel):
+    success: bool
+    result: Dict[str, Any]
+
+
+@router.post("/{job_id}/batch-status", response_model=BatchUpdateStatusResponse)
 async def batch_update_status(
     job_id: int,
     request: BatchStatusUpdate,
-    user_id: Optional[str] = Query(None, description="User ID"),
-    db: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser,
+    bilingual_service: BilingualDocumentService = Depends(
+        get_bilingual_document_service
+    ),
 ):
     """
     Update status for multiple segments at once.
@@ -193,7 +228,7 @@ async def batch_update_status(
             )
 
         result = await bilingual_service.batch_update_status(
-            db, job_id, request.segment_ids, request.status, user_id
+            job_id, request.segment_ids, request.status, str(current_user.id)
         )
 
         return {
@@ -210,12 +245,19 @@ async def batch_update_status(
         )
 
 
-@router.post("/{job_id}/save", response_model=Dict[str, Any])
+class SaveBilingualDocumentResponse(BaseModel):
+    success: bool
+    result: Dict[str, Any]
+
+
+@router.post("/{job_id}/save", response_model=SaveBilingualDocumentResponse)
 async def save_bilingual_document(
     job_id: int,
     request: DocumentSaveRequest,
-    user_id: Optional[str] = Query(None, description="User ID"),
-    db: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser,
+    bilingual_service: BilingualDocumentService = Depends(
+        get_bilingual_document_service
+    ),
 ):
     """
     Save all segments of a bilingual document.
@@ -233,7 +275,7 @@ async def save_bilingual_document(
         segments_data = [segment.dict() for segment in request.segments]
 
         result = await bilingual_service.save_bilingual_document(
-            db, job_id, segments_data, user_id
+            job_id, segments_data, str(current_user.id)
         )
 
         return {
@@ -248,11 +290,19 @@ async def save_bilingual_document(
         )
 
 
-@router.get("/{job_id}/history", response_model=Dict[str, Any])
+class TranslationHistoryResponse(BaseModel):
+    success: bool
+    history: List[Dict[str, Any]]
+    count: int
+
+
+@router.get("/{job_id}/history", response_model=TranslationHistoryResponse)
 async def get_translation_history(
     job_id: int,
     limit: int = Query(50, ge=1, le=200, description="Max number of history entries"),
-    db: AsyncSession = Depends(get_async_session),
+    bilingual_service: BilingualDocumentService = Depends(
+        get_bilingual_document_service
+    ),
 ):
     """
     Get translation status change history.
@@ -266,7 +316,7 @@ async def get_translation_history(
         List of status change records
     """
     try:
-        history = await bilingual_service.get_translation_history(db, job_id, limit)
+        history = await bilingual_service.get_translation_history(job_id, limit)
 
         return {
             "success": True,
@@ -281,10 +331,17 @@ async def get_translation_history(
         )
 
 
-@router.get("/{job_id}/completeness", response_model=Dict[str, Any])
+class DocumentCompletenessResponse(BaseModel):
+    success: bool
+    completeness: Dict[str, Any]
+
+
+@router.get("/{job_id}/completeness", response_model=DocumentCompletenessResponse)
 async def get_document_completeness(
     job_id: int,
-    db: AsyncSession = Depends(get_async_session),
+    bilingual_service: BilingualDocumentService = Depends(
+        get_bilingual_document_service
+    ),
 ):
     """
     Calculate translation completeness metrics.
@@ -297,9 +354,7 @@ async def get_document_completeness(
         Completeness metrics for both languages
     """
     try:
-        completeness = await bilingual_service.calculate_document_completeness(
-            db, job_id
-        )
+        completeness = await bilingual_service.calculate_document_completeness(job_id)
 
         return {
             "success": True,

@@ -4,7 +4,6 @@
  */
 import "@testing-library/jest-dom";
 import { afterEach } from "vitest";
-import { cleanup } from "@testing-library/react";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
@@ -135,8 +134,8 @@ if (typeof window !== "undefined") {
     thresholds: ReadonlyArray<number> = [0];
 
     constructor(
-      callback: IntersectionObserverCallback,
-      options?: IntersectionObserverInit,
+      _callback: IntersectionObserverCallback,
+      _options?: IntersectionObserverInit,
     ) {}
 
     observe() {}

@@ -1,5 +1,4 @@
 import React, { useState, useRef } from "react";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
@@ -30,14 +29,14 @@ interface DualPaneEditorProps {
 }
 
 export const DualPaneEditor: React.FC<DualPaneEditorProps> = ({
-  jobId,
-  sessionId,
-  mode,
-  readonly = false,
+  jobId: _jobId,
+  sessionId: _sessionId,
+  mode: _mode,
+  readonly: _readonly = false,
   initialLeftContent = "",
   initialRightContent = "",
-  onContentChange,
-  onSave,
+  onContentChange: _onContentChange,
+  onSave: _onSave,
 }) => {
   const [leftPaneContent, setLeftPaneContent] =
     useState<string>(initialLeftContent);

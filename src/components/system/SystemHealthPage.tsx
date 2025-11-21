@@ -86,7 +86,7 @@ export function SystemHealthPage() {
       // Extract component statuses
       const components = healthData.components || {};
       const dbComponent = components.database || {};
-      const redisComponent = components.redis || {};
+      const _redisComponent = components.redis || {};
       const systemMetrics = healthData.metrics?.system || {};
       const appMetrics = healthData.metrics?.application || {};
 

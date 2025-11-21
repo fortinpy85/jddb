@@ -17,6 +17,7 @@ from jd_ingestion.database.connection import (
     Base,
     configure_mappers,
     get_async_session,
+    async_session_context,
     get_sync_session,
     get_db,
 )
@@ -226,13 +227,11 @@ class TestDatabaseURLConfiguration:
     @pytest.mark.asyncio
     async def test_async_session_query(self):
         """Test async session can execute queries."""
-        async_session_gen = get_async_session()
-        session = await async_session_gen.__anext__()
-        try:
+        # Test that async_session_context is properly configured as an async generator
+        # Use async_session_context which is directly testable without dependencies
+        async with async_session_context() as session:
             result = await session.execute(text("SELECT 1"))
             assert result.scalar() == 1
-        finally:
-            await session.close()
 
     def test_sync_session_query(self):
         """Test sync session can execute queries."""

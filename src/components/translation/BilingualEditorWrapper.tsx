@@ -6,11 +6,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import {
-  BilingualEditor,
-  BilingualDocument,
-  BilingualSegment,
-} from "./BilingualEditor";
+import { BilingualEditor, BilingualDocument } from "./BilingualEditor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ArrowLeft, AlertCircle, Loader2 } from "lucide-react";
@@ -26,8 +22,8 @@ interface BilingualEditorWrapperProps {
 
 const BilingualEditorWrapper: React.FC<BilingualEditorWrapperProps> = ({
   jobId,
-  sourceLanguage,
-  targetLanguage,
+  sourceLanguage: _sourceLanguage,
+  targetLanguage: _targetLanguage,
   onBack,
 }) => {
   const [document, setDocument] = useState<BilingualDocument | null>(null);

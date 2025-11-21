@@ -103,7 +103,7 @@ interface JobDetailBreadcrumbProps {
 export function JobDetailBreadcrumb({
   jobId,
   jobTitle,
-  onNavigateHome,
+  onNavigateHome: _onNavigateHome,
   onNavigateToJobs,
   className = "",
 }: JobDetailBreadcrumbProps) {
@@ -133,7 +133,7 @@ interface SearchBreadcrumbProps {
 export function SearchBreadcrumb({
   query,
   resultsCount,
-  onNavigateHome,
+  onNavigateHome: _onNavigateHome,
   onClearSearch,
   className = "",
 }: SearchBreadcrumbProps) {

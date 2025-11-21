@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as ProgressPrimitive from "@radix-ui/react-progress";
-import { CheckCircle, AlertCircle, Clock, Upload } from "lucide-react";
+import { CheckCircle, AlertCircle, Clock } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -57,7 +57,7 @@ interface ProgressIndicatorProps {
 
 function ProgressIndicator({
   steps,
-  currentStep,
+  currentStep: _currentStep,
   className = "",
   variant = "vertical",
 }: ProgressIndicatorProps) {

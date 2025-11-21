@@ -30,13 +30,13 @@ class EmbeddingService:
 
     def __init__(self):
         """Initialize the embedding service."""
-        if not settings.openai_api_key:
+        if not settings.openai.api_key:
             logger.warning(
                 "OpenAI API key not configured - embedding features will be unavailable"
             )
             self.client = None
         else:
-            self.client = openai.AsyncOpenAI(api_key=settings.openai_api_key)
+            self.client = openai.AsyncOpenAI(api_key=settings.openai.api_key)
 
         # Initialize circuit breaker for OpenAI API calls
         self.circuit_breaker = get_openai_circuit_breaker()

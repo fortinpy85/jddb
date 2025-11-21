@@ -8,14 +8,7 @@
 
 import React, { useState } from "react";
 import { cn } from "@/lib/utils";
-import {
-  AlertCircle,
-  Info,
-  CheckCircle,
-  XCircle,
-  X,
-  AlertTriangle,
-} from "lucide-react";
+import { Info, CheckCircle, XCircle, X, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export type AlertVariant = "info" | "success" | "warning" | "error";

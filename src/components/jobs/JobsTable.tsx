@@ -7,13 +7,12 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ClassificationBadge } from "@/components/ui/classification-badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { FilterBar, type FilterConfig } from "@/components/ui/filter-bar";
+import { FilterBar } from "@/components/ui/filter-bar";
 import {
   Select,
   SelectContent,
@@ -44,7 +43,6 @@ import { cn, getLanguageName, getStatusColor } from "@/lib/utils";
 import { apiClient } from "@/lib/api";
 import {
   Search,
-  Filter,
   Upload,
   Plus,
   Download,
@@ -60,16 +58,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Languages,
-  Briefcase,
   Grid3x3,
   List,
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
-import {
-  LoadingState,
-  ErrorState,
-  TableSkeleton,
-} from "@/components/ui/states";
+import { ErrorState, TableSkeleton } from "@/components/ui/states";
 import { EmptyState } from "@/components/ui/empty-state";
 import { JobGridView } from "./JobGridView";
 import { TombstoneEditor } from "./TombstoneEditor";
@@ -327,7 +320,7 @@ function JobsTable({
     setJobToDelete(null);
   };
 
-  const handleJobUpdated = async (jobId: number) => {
+  const handleJobUpdated = async (_jobId: number) => {
     addToast({
       title: "Job Updated",
       description: `Successfully updated job`,

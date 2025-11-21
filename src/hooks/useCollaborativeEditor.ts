@@ -8,7 +8,7 @@
  * - Cursor position sharing
  */
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useWebSocket } from "./useWebSocket";
 import { WebSocketMessage } from "@/lib/websocket-client";
 import { logger } from "@/utils/logger";

@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { createStore } from "./store";
-import type { JobDescription, ProcessingStats } from "./types";
+import type { JobDescription } from "./types";
 
 describe("useStore with dependency injection", () => {
   // Create mock API client

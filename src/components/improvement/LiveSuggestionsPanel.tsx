@@ -18,18 +18,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 import type { TextChange } from "@/utils/diffAnalysis";
 import type { AISuggestion } from "@/hooks/useAISuggestions";
-import {
-  Sparkles,
-  Check,
-  X,
-  AlertCircle,
-  Info,
-  TrendingUp,
-  Target,
-  Zap,
-  ChevronRight,
-  Loader2,
-} from "lucide-react";
+import { Sparkles, Check, X, Info, ChevronRight, Loader2 } from "lucide-react";
 
 export interface LiveSuggestionsPanelProps {
   suggestions: AISuggestion[];
@@ -48,7 +37,7 @@ export interface LiveSuggestionsPanelProps {
  */
 export function LiveSuggestionsPanel({
   suggestions,
-  changes,
+  changes: _changes,
   currentSuggestion,
   overallScore,
   isAnalyzing,
@@ -315,7 +304,7 @@ interface CompactSuggestionCardProps {
 function CompactSuggestionCard({
   suggestion,
   isExpanded,
-  onToggle,
+  onToggle: _onToggle,
   onClick,
   onAccept,
   onReject,

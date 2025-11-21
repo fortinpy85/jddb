@@ -87,7 +87,7 @@ export default function ThemeToggle({
 }
 
 export function ThemeToggleCompact({ className }: { className?: string }) {
-  const { theme, setTheme, resolvedTheme } = useTheme();
+  const { theme, setTheme, resolvedTheme: _resolvedTheme } = useTheme();
 
   return (
     <div

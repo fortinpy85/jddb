@@ -66,16 +66,30 @@ test.describe("Smoke Tests", () => {
   test("page is responsive", async ({ page }) => {
     await page.goto("/");
 
-    // Test mobile viewport (use first h1 to avoid strict mode)
+    // Test mobile viewport - hamburger menu should be visible
     await page.setViewportSize({ width: 375, height: 667 });
-    await expect(page.locator("h1").first()).toBeVisible();
+    const hamburgerButton = page.getByRole("button", {
+      name: /open navigation menu/i,
+    });
+    await expect(hamburgerButton).toBeVisible();
 
-    // Test tablet viewport
+    // Open mobile menu and verify navigation is accessible
+    await hamburgerButton.click();
+    await expect(
+      page.getByRole("heading", { name: /JDDB Navigation/i })
+    ).toBeVisible();
+
+    // Close mobile menu
+    await page.keyboard.press("Escape");
+
+    // Test tablet viewport - application loads correctly
     await page.setViewportSize({ width: 768, height: 1024 });
-    await expect(page.locator("h1").first()).toBeVisible();
+    await expect(page.locator("body")).toBeVisible();
 
-    // Test desktop viewport
+    // Test desktop viewport - desktop navigation should be visible
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await expect(page.locator("h1").first()).toBeVisible();
+    await expect(
+      page.locator("#main-navigation").getByRole("tab").first()
+    ).toBeVisible();
   });
 });

@@ -425,7 +425,7 @@ export async function syncRLHFData(): Promise<{
     // Import API client dynamically to avoid circular dependencies
     const { apiClient } = await import("@/lib/api");
 
-    const result = await apiClient.syncRLHFEvents(events);
+    await apiClient.syncRLHFEvents(events);
 
     // Clear localStorage after successful sync
     clearAllRLHFData();

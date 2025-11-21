@@ -65,7 +65,7 @@ export function useTranslationMemory(
     sourceLanguage = "en",
     targetLanguage = "fr",
     minSimilarity = 0.7,
-    autoSearch = false,
+    autoSearch: _autoSearch = false,
   } = options;
 
   const [matches, setMatches] = useState<TranslationMatch[]>([]);

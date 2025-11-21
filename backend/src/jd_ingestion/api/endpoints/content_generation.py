@@ -16,6 +16,13 @@ from ...database.connection import get_async_session
 from ...services.ai_enhancement_service import AIEnhancementService
 from ...utils.logging import get_logger
 
+
+async def get_ai_enhancement_service(
+    db: AsyncSession = Depends(get_async_session),
+) -> AIEnhancementService:
+    return AIEnhancementService(db)
+
+
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/ai/content", tags=["content-generation"])
@@ -97,7 +104,7 @@ class InlineSuggestionsResponse(BaseModel):
 @router.post("/complete-section", response_model=SectionCompletionResponse)
 async def complete_section(
     request: SectionCompletionRequest,
-    db: AsyncSession = Depends(get_async_session),
+    ai_enhancement_service: AIEnhancementService = Depends(get_ai_enhancement_service),
 ):
     """
     Auto-complete a job description section using GPT-4.
@@ -109,8 +116,7 @@ async def complete_section(
     - Bilingual capability
     """
     try:
-        service = AIEnhancementService(db)
-        result = await service.complete_section(
+        result = await ai_enhancement_service.complete_section(
             section_type=request.section_type,
             partial_content=request.partial_content,
             classification=request.classification,
@@ -124,6 +130,8 @@ async def complete_section(
 
         return SectionCompletionResponse(**result)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error completing section: {e}")
         raise HTTPException(
@@ -134,7 +142,7 @@ async def complete_section(
 @router.post("/enhance-content", response_model=ContentEnhancementResponse)
 async def enhance_content(
     request: ContentEnhancementRequest,
-    db: AsyncSession = Depends(get_async_session),
+    ai_enhancement_service: AIEnhancementService = Depends(get_ai_enhancement_service),
 ):
     """
     Enhance job description content for clarity, active voice, and professionalism.
@@ -147,8 +155,7 @@ async def enhance_content(
     - **bias_free**: Remove biased or non-inclusive language
     """
     try:
-        service = AIEnhancementService(db)
-        result = await service.enhance_content(
+        result = await ai_enhancement_service.enhance_content(
             text=request.text,
             enhancement_types=request.enhancement_types,
             language=request.language,
@@ -160,6 +167,8 @@ async def enhance_content(
 
         return ContentEnhancementResponse(**result)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error enhancing content: {e}")
         raise HTTPException(
@@ -176,23 +185,28 @@ class SaveImprovedContentRequest(BaseModel):
     )
 
 
-@router.post("/save-improved-content")
+class SaveImprovedContentResponse(BaseModel):
+    message: str
+
+
+@router.post("/save-improved-content", response_model=SaveImprovedContentResponse)
 async def save_improved_content(
     request: SaveImprovedContentRequest,
-    db: AsyncSession = Depends(get_async_session),
+    ai_enhancement_service: AIEnhancementService = Depends(get_ai_enhancement_service),
 ):
     """
     Save the improved content of a job description.
     """
     try:
-        service = AIEnhancementService(db)
-        await service.save_improved_content(
+        await ai_enhancement_service.save_improved_content(
             job_id=request.job_id,
             improved_content=request.improved_content,
         )
 
         return {"message": "Content saved successfully"}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error saving improved content: {e}")
         raise HTTPException(
@@ -209,23 +223,28 @@ class TranslateContentRequest(BaseModel):
     )
 
 
-@router.post("/translate-content")
+class TranslateContentResponse(BaseModel):
+    translated_text: str
+
+
+@router.post("/translate-content", response_model=TranslateContentResponse)
 async def translate_content(
     request: TranslateContentRequest,
-    db: AsyncSession = Depends(get_async_session),
+    ai_enhancement_service: AIEnhancementService = Depends(get_ai_enhancement_service),
 ):
     """
     Translate text to the specified target language.
     """
     try:
-        service = AIEnhancementService(db)
-        translated_text = await service.translate_content(
+        translated_text = await ai_enhancement_service.translate_content(
             text=request.text,
             target_language=request.target_language,
         )
 
         return {"translated_text": translated_text}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error translating content: {e}")
         raise HTTPException(
@@ -241,22 +260,27 @@ class GenerateJobPostingRequest(BaseModel):
     )
 
 
-@router.post("/generate-job-posting")
+class GenerateJobPostingResponse(BaseModel):
+    job_posting: Dict[str, Any]
+
+
+@router.post("/generate-job-posting", response_model=GenerateJobPostingResponse)
 async def generate_job_posting(
     request: GenerateJobPostingRequest,
-    db: AsyncSession = Depends(get_async_session),
+    ai_enhancement_service: AIEnhancementService = Depends(get_ai_enhancement_service),
 ):
     """
     Generate a job posting from a job description.
     """
     try:
-        service = AIEnhancementService(db)
-        job_posting = await service.generate_job_posting(
+        job_posting = await ai_enhancement_service.generate_job_posting(
             job_id=request.job_id,
         )
 
         return {"job_posting": job_posting}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error generating job posting: {e}")
         raise HTTPException(
@@ -270,22 +294,29 @@ class RunPredictiveAnalysisRequest(BaseModel):
     job_id: int = Field(..., description="The ID of the job to analyze.")
 
 
-@router.post("/run-predictive-analysis")
+class PredictiveAnalysisResponse(BaseModel):
+    job_id: int
+    analysis_results: Dict[str, Any]
+    recommendations: List[str]
+
+
+@router.post("/run-predictive-analysis", response_model=PredictiveAnalysisResponse)
 async def run_predictive_analysis(
     request: RunPredictiveAnalysisRequest,
-    db: AsyncSession = Depends(get_async_session),
+    ai_enhancement_service: AIEnhancementService = Depends(get_ai_enhancement_service),
 ):
     """
     Run predictive analysis on a job description.
     """
     try:
-        service = AIEnhancementService(db)
-        analysis = await service.run_predictive_analysis(
+        analysis = await ai_enhancement_service.run_predictive_analysis(
             job_id=request.job_id,
         )
 
         return analysis
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error running predictive analysis: {e}")
         raise HTTPException(
@@ -296,7 +327,7 @@ async def run_predictive_analysis(
 @router.post("/inline-suggestions", response_model=InlineSuggestionsResponse)
 async def get_inline_suggestions(
     request: InlineSuggestionsRequest,
-    db: AsyncSession = Depends(get_async_session),
+    ai_enhancement_service: AIEnhancementService = Depends(get_ai_enhancement_service),
 ):
     """
     Generate smart inline writing suggestions based on cursor position.
@@ -308,8 +339,7 @@ async def get_inline_suggestions(
     - Government writing standards
     """
     try:
-        service = AIEnhancementService(db)
-        result = await service.generate_inline_suggestions(
+        result = await ai_enhancement_service.generate_inline_suggestions(
             text=request.text,
             cursor_position=request.cursor_position,
             context=request.context,
@@ -321,6 +351,8 @@ async def get_inline_suggestions(
 
         return InlineSuggestionsResponse(**result)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error generating inline suggestions: {e}")
         raise HTTPException(

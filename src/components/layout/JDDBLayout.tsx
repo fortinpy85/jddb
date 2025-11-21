@@ -5,9 +5,8 @@
 
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import {
   Database,
@@ -24,7 +23,6 @@ import {
   Menu,
   X,
   ChevronLeft,
-  Home,
 } from "lucide-react";
 import ThemeToggle from "@/components/ui/theme-toggle";
 import { useStore } from "@/lib/store";
@@ -117,7 +115,7 @@ export function JDDBLayout({
   contentClassName,
 }: JDDBLayoutProps) {
   // Get stats and loading from store directly instead of props
-  const { stats, loading } = useStore();
+  const { stats: _stats, loading } = useStore();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   return (

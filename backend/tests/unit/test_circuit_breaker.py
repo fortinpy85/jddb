@@ -171,7 +171,10 @@ class TestCircuitBreaker:
 
         with pytest.raises(asyncio.TimeoutError):
             async with circuit_breaker.protect("slow_op"):
-                await slow_operation()
+                # Wrap the operation with the circuit breaker's timeout
+                await asyncio.wait_for(
+                    slow_operation(), timeout=circuit_breaker.config.timeout
+                )
 
         # Timeout should count as a failure
         assert circuit_breaker.metrics.failure_count == 1
@@ -292,17 +295,19 @@ class TestCircuitBreaker:
             await asyncio.sleep(0.1)
             return f"result_{op_id}"
 
-        # Run multiple concurrent operations
-        tasks = [circuit_breaker.protect(f"op_{i}").__aenter__() for i in range(5)]
+        # Run multiple concurrent operations properly using async context managers
+        async def protected_operation(op_id):
+            async with circuit_breaker.protect(f"op_{op_id}"):
+                return await concurrent_operation(op_id)
 
         # All should succeed concurrently
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(
+            *[protected_operation(i) for i in range(5)], return_exceptions=True
+        )
 
-        # Clean up context managers
-        for i, task in enumerate(tasks):
-            if not isinstance(results[i], Exception):
-                await results[i].__aexit__(None, None, None)
-
+        # All should have succeeded
+        assert len(results) == 5
+        assert all(not isinstance(r, Exception) for r in results)
         assert circuit_breaker.metrics.total_requests >= 5
 
     def test_circuit_breaker_config_defaults(self):

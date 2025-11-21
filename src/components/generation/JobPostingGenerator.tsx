@@ -94,7 +94,7 @@ export function JobPostingGenerator({
     setLoading(true);
     try {
       // Extract key information from the full job description
-      const context = `
+      const _context = `
 Original Job Title: ${selectedJob.title}
 Classification: ${selectedJob.classification}
 Department: ${customizations.companyName}

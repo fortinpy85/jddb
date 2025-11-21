@@ -104,20 +104,16 @@ async def benchmark_vector_search(
 
         # Test standard similarity search
         start_time = time.perf_counter()
-        similarity_results = (
-            await embedding_service.find_similar_chunks_optimized(
-                query_embedding=query_embedding,
-                limit=benchmark.limit,
-                similarity_threshold=benchmark.similarity_threshold,
-                classification_filter=(
-                    benchmark.classification_filter
-                    if benchmark.include_filters
-                    else None
-                ),
-                language_filter=(
-                    benchmark.language_filter if benchmark.include_filters else None
-                ),
-            )
+        similarity_results = await embedding_service.find_similar_chunks_optimized(
+            query_embedding=query_embedding,
+            limit=benchmark.limit,
+            similarity_threshold=benchmark.similarity_threshold,
+            classification_filter=(
+                benchmark.classification_filter if benchmark.include_filters else None
+            ),
+            language_filter=(
+                benchmark.language_filter if benchmark.include_filters else None
+            ),
         )
         similarity_search_time = time.perf_counter() - start_time
 
